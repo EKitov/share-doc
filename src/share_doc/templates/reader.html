@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ document.title }} — ShareDoc</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="reader-body" data-document-id="{{ document.id }}">
+    <header class="top-bar reader-bar">
+        <div class="top-bar-left">
+            <div class="brand-icon small">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                </svg>
+            </div>
+            <div class="reader-doc-meta">
+                <span class="top-bar-title reader-title" title="{{ document.title }}">{{ document.title }}</span>
+                <span class="reader-mode-badge">Режим чтения</span>
+            </div>
+        </div>
+
+        <!-- Центр: счётчик страниц + масштаб -->
+        <div class="reader-controls">
+            <div id="page-counter" class="reader-pill hidden">Стр. 1 / 1</div>
+
+            <div class="zoom-controls">
+                <button type="button" id="zoom-out-btn" class="zoom-btn" title="Уменьшить масштаб" aria-label="Уменьшить">−</button>
+                <button type="button" id="zoom-reset-btn" class="zoom-value" title="Сбросить масштаб до 100%">100%</button>
+                <button type="button" id="zoom-in-btn" class="zoom-btn" title="Увеличить масштаб" aria-label="Увеличить">+</button>
+            </div>
+        </div>
+
+        <div class="top-bar-right">
+            <a
+                href="/api/documents/{{ document.id }}/content"
+                download="{{ document.title }}"
+                class="btn-secondary-doc"
+                title="Скачать оригинальный .docx"
+            >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                Скачать
+            </a>
+
+            <button type="button" id="close-doc-btn" class="btn-close-doc">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <line x1="18" y1="6" x2="6" y2="18"/>
+                    <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+                Закрыть
+            </button>
+        </div>
+    </header>
+
+    <main class="reader-canvas" id="reader-canvas">
+        <div id="reader-loading" class="reader-status-box">
+            <div class="spinner"></div>
+            <p>Загружаем документ со стилями...</p>
+        </div>
+
+        <div id="reader-error" class="reader-status-box error hidden"></div>
+
+        <!-- Контейнер для отрендеренных страниц Word -->
+        <div id="docx-zoom-stage" class="docx-zoom-stage">
+            <div id="docx-container"></div>
+        </div>
+    </main>
+
+    <!-- Библиотеки для точного рендеринга DOCX со стилями и страницами -->
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"></script>
+    <script src="/static/js/reader.js"></script>
+</body>
+</html>

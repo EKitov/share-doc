@@ -1,0 +1,30 @@
+# Локальные секреты и пароли
+.env
+
+# Виртуальное окружение
+.venv/
+venv/
+
+# Загруженные тестовые документы пользователей
+documents/
+
+# Кэш Python и сборка пакета (в том числе src/*.egg-info)
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Кэши линтеров и тестов
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+
+# Файлы PyCharm и других IDE
+.idea/
+.vscode/
+
+# Системный мусор ОС
+.DS_Store
+Thumbs.db
