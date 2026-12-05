@@ -87,6 +87,7 @@ async def reader_page(
             detail="Файл документа не найден на диске.",
         )
 
+    role_name = access.role.name
     user_data = build_user_response(current_user)
     return templates.TemplateResponse(
         request=request,
@@ -94,6 +95,8 @@ async def reader_page(
         context={
             "user": user_data,
             "document": document,
-            "is_owner": access.role.name == "owner",
+            "user_role": role_name,
+            "is_owner": role_name == "owner",
+            "can_edit": role_name in ("owner", "editor"),
         },
     )

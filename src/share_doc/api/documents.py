@@ -22,7 +22,7 @@ from share_doc.schemas.document import (
     GrantAccessRequest,
     TransferOwnershipRequest,
     UpdateAccessRoleRequest,
-    UserSearchItemSchema,
+    UserSearchItemSchema, SaveAsDocumentRequest, SaveDocumentRequest,
 )
 from share_doc.services.document import (
     delete_owned_document,
@@ -37,7 +37,7 @@ from share_doc.services.document import (
     search_users_for_access,
     transfer_document_ownership,
     update_collaborator_role,
-    upload_docx_document,
+    upload_docx_document, save_document_as, save_document_changes,
 )
 from share_doc.services.docx_parser import render_first_page_svg
 
@@ -292,3 +292,70 @@ async def delete_document(
     except DocumentPermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@router.get("/{document_id}/download")
+async def download_document(
+    document_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileResponse:
+    """Download the .docx file as an attachment (strictly owner only)."""
+    try:
+        document, _ = await require_document_owner(session, current_user, document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    disk_path = resolve_disk_path(document.file_path)
+    if not disk_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Файл документа отсутствует на диске.",
+        )
+
+    return FileResponse(
+        path=disk_path,
+        media_type=DOCX_MEDIA_TYPE,
+        filename=document.title,
+    )
+
+
+@router.put("/{document_id}/save", response_model=DocumentItemSchema)
+async def save_document(
+    document_id: int,
+    payload: SaveDocumentRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentItemSchema:
+    """Save text edits into the current .docx file (owner and editor only)."""
+    try:
+        return await save_document_changes(session, current_user, document_id, payload)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except InvalidDocumentError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post(
+    "/{document_id}/save-as",
+    response_model=DocumentItemSchema,
+    status_code=status.HTTP_201_CREATED,
+)
+async def save_document_as_copy(
+    document_id: int,
+    payload: SaveAsDocumentRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentItemSchema:
+    """Save current document with edits as a new file in owner's workspace (owner only)."""
+    try:
+        return await save_document_as(session, current_user, document_id, payload)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except InvalidDocumentError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

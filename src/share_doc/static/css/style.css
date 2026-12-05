@@ -1398,3 +1398,97 @@ body {
 .btn-danger-solid:hover {
     background: #b91c1c;
 }
+
+/* ===== Режимы редактирования, защита зрителя и окно "Сохранить как..." ===== */
+
+.reader-mode-badge.editable {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.reader-mode-badge.viewer {
+    background: #f3f4f6;
+    color: #4b5563;
+}
+
+.btn-primary-doc {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border: none;
+    border-radius: 8px;
+    background: var(--primary);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.btn-primary-doc:hover {
+    background: var(--primary-hover);
+}
+
+.btn-primary-doc:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+/* Редактируемая область на листах Word */
+.editable-article {
+    outline: none;
+    cursor: text;
+}
+
+.editable-article p {
+    min-height: 1em;
+}
+
+.editable-article:focus-within {
+    box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.18);
+    border-radius: 4px;
+}
+
+/* Полный запрет выделения текста для роли "Зритель" */
+.viewer-mode .reader-canvas,
+.viewer-mode #docx-container,
+.viewer-mode #docx-container * {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -moz-user-select: none !important;
+    cursor: default !important;
+}
+
+/* Радио-карточки выбора наследования прав в "Сохранить как..." */
+.radio-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.radio-option:hover {
+    background: #f9fafb;
+    border-color: #93c5fd;
+}
+
+.radio-option input[type="radio"] {
+    width: auto;
+    margin-top: 4px;
+}
+
+.radio-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-main);
+}
+
+.radio-desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+}

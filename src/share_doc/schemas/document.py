@@ -133,3 +133,26 @@ class NotificationListResponse(BaseModel):
 
     unread_count: int
     items: list[NotificationItemSchema]
+
+class SaveDocumentRequest(BaseModel):
+    """Payload for saving edited text content back into an existing DOCX document.
+
+    Attributes:
+        paragraphs: Ordered list of paragraph strings from the document body.
+        tables: Ordered 3D list representing tables -> rows -> cell strings.
+    """
+
+    paragraphs: list[str] = Field(default_factory=list)
+    tables: list[list[list[str]]] = Field(default_factory=list)
+
+
+class SaveAsDocumentRequest(SaveDocumentRequest):
+    """Payload for saving a document with current changes as a new file (owner only).
+
+    Attributes:
+        new_title: Desired filename for the new document.
+        inherit_access: Whether to copy current collaborator roles to the new document.
+    """
+
+    new_title: str = Field(..., min_length=1, max_length=255)
+    inherit_access: bool = True

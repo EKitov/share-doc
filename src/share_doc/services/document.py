@@ -36,9 +36,9 @@ from share_doc.schemas.document import (
     DocumentItemSchema,
     DocumentListResponse,
     SharedOwnerSectionSchema,
-    UserSearchItemSchema,
+    UserSearchItemSchema, SaveDocumentRequest, SaveAsDocumentRequest,
 )
-from share_doc.services.docx_parser import validate_docx_bytes
+from share_doc.services.docx_parser import apply_text_changes_to_docx, validate_docx_bytes
 from share_doc.services.notification import create_access_notification
 
 logger = logging.getLogger(__name__)
@@ -707,3 +707,158 @@ async def close_all_user_documents(session: AsyncSession, user_id: int) -> None:
     )
     await session.execute(stmt)
     await session.commit()
+
+async def require_document_owner(
+    session: AsyncSession,
+    user: User,
+    document_id: int,
+) -> tuple[Document, DocumentAccess]:
+    """Public helper ensuring the requesting user is the owner of the document."""
+    return await _require_document_owner(session, user, document_id)
+
+
+async def save_document_changes(
+    session: AsyncSession,
+    user: User,
+    document_id: int,
+    payload: SaveDocumentRequest,
+) -> DocumentItemSchema:
+    """Save text edits into the current document (allowed for owner and editor).
+
+    Args:
+        session: Active asynchronous database session.
+        user: Authenticated user saving the document.
+        document_id: Target document primary key.
+        payload: Edited paragraphs and tables.
+
+    Returns:
+        Updated DocumentItemSchema.
+
+    Raises:
+        DocumentPermissionError: If the user is only a viewer.
+    """
+    document, access = await get_accessible_document(session, user, document_id)
+    role_name = access.role.name
+    if role_name not in (RoleName.OWNER.value, RoleName.EDITOR.value):
+        raise DocumentPermissionError(
+            "Редактировать и сохранять файл могут только владелец и редактор."
+        )
+
+    disk_path = resolve_disk_path(document.file_path)
+    apply_text_changes_to_docx(
+        source_path=disk_path,
+        target_path=disk_path,
+        paragraphs=payload.paragraphs,
+        tables=payload.tables,
+    )
+
+    now = datetime.now(timezone.utc)
+    document.updated_at = now
+    access.is_editing_now = True
+    access.last_active_at = now
+    await session.commit()
+
+    logger.info("User id=%s saved changes to document id=%s", user.id, document.id)
+    return _serialize_document(document, role_name)
+
+
+async def save_document_as(
+    session: AsyncSession,
+    owner: User,
+    document_id: int,
+    payload: SaveAsDocumentRequest,
+) -> DocumentItemSchema:
+    """Save current document with edits as a new file in the owner's storage (owner only).
+
+    Args:
+        session: Active asynchronous database session.
+        owner: Authenticated owner of the source document.
+        document_id: Source document primary key.
+        payload: Desired new filename, access inheritance flag, and edited content.
+
+    Returns:
+        DocumentItemSchema for the newly created document.
+    """
+    source_doc, _ = await _require_document_owner(session, owner, document_id)
+    source_disk_path = resolve_disk_path(source_doc.file_path)
+
+    raw_title = payload.new_title.strip()
+    if not raw_title.lower().endswith(".docx"):
+        raw_title = f"{raw_title}.docx"
+    safe_filename = _sanitize_docx_filename(raw_title)
+
+    user_dir = Path(settings.storage_dir) / f"user{owner.id}"
+    user_dir.mkdir(parents=True, exist_ok=True)
+    new_disk_path = _resolve_unique_path(user_dir, safe_filename)
+
+    apply_text_changes_to_docx(
+        source_path=source_disk_path,
+        target_path=new_disk_path,
+        paragraphs=payload.paragraphs,
+        tables=payload.tables,
+    )
+
+    owner_role = await _get_role_by_name(session, RoleName.OWNER.value)
+
+    try:
+        new_doc = Document(
+            file_path=new_disk_path.as_posix(),
+            title=new_disk_path.name,
+        )
+        session.add(new_doc)
+        await session.flush()
+
+        session.add(
+            DocumentAccess(
+                user_id=owner.id,
+                document_id=new_doc.id,
+                role_id=owner_role.id,
+                is_editing_now=False,
+            )
+        )
+
+        if payload.inherit_access:
+            for entry in source_doc.access_entries:
+                if entry.user_id == owner.id:
+                    continue
+                session.add(
+                    DocumentAccess(
+                        user_id=entry.user_id,
+                        document_id=new_doc.id,
+                        role_id=entry.role_id,
+                        is_editing_now=False,
+                    )
+                )
+                await create_access_notification(
+                    session,
+                    recipient_id=entry.user_id,
+                    actor_id=owner.id,
+                    document_id=new_doc.id,
+                    event_type=NotificationEventType.ACCESS_GRANTED,
+                    role_id=entry.role_id,
+                )
+
+        await session.commit()
+    except Exception:
+        new_disk_path.unlink(missing_ok=True)
+        await session.rollback()
+        raise
+
+    stmt = (
+        select(Document)
+        .where(Document.id == new_doc.id)
+        .options(
+            selectinload(Document.access_entries).selectinload(DocumentAccess.user),
+            selectinload(Document.access_entries).selectinload(DocumentAccess.role),
+        )
+    )
+    loaded_new_doc = (await session.execute(stmt)).scalar_one()
+
+    logger.info(
+        "Owner id=%s saved document id=%s as new document id=%s (inherit_access=%s)",
+        owner.id,
+        source_doc.id,
+        loaded_new_doc.id,
+        payload.inherit_access,
+    )
+    return _serialize_document(loaded_new_doc, RoleName.OWNER.value)

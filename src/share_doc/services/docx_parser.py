@@ -4,6 +4,7 @@ import html
 import io
 import textwrap
 import zipfile
+import difflib
 from pathlib import Path
 
 from docx import Document as DocxDocument
@@ -159,3 +160,156 @@ def render_first_page_svg(file_path: Path) -> str:
     <text x="128" y="193" text-anchor="middle" font-size="7.5" font-weight="700"
           fill="#2563eb" font-family="Segoe UI, Arial, sans-serif">DOCX</text>
 </svg>"""
+
+def _normalize_text(value: str) -> str:
+    """Normalize non-breaking spaces and line endings for accurate text comparison."""
+    return value.replace("\u00a0", " ").replace("\r\n", "\n")
+
+
+def _paragraph_has_protected_xml(paragraph: Paragraph) -> bool:
+    """Check if a paragraph contains embedded images, drawings, or page/section breaks."""
+    protected_nodes = paragraph._p.xpath(
+        ".//*[local-name()='drawing' or local-name()='pict' or local-name()='sectPr']"
+    )
+    return len(protected_nodes) > 0
+
+
+def _update_paragraph_preserving_style(paragraph: Paragraph, new_text: str) -> None:
+    """Replace paragraph text while preserving its paragraph style and first run formatting.
+
+    Args:
+        paragraph: Target python-docx Paragraph instance.
+        new_text: New text string to write.
+    """
+    cleaned = _normalize_text(new_text)
+    if _normalize_text(paragraph.text) == cleaned:
+        return
+
+    runs = paragraph.runs
+    if runs:
+        runs[0].text = cleaned
+        for extra_run in runs[1:]:
+            extra_run.text = ""
+    else:
+        paragraph.add_run(cleaned)
+
+
+def _insert_paragraph_after(anchor: Paragraph, text: str) -> None:
+    """Insert a new paragraph immediately after an anchor paragraph with the same style."""
+    new_p = anchor._parent.add_paragraph(_normalize_text(text))
+    if anchor.style is not None:
+        try:
+            new_p.style = anchor.style
+        except (ValueError, KeyError):
+            pass
+    anchor._p.addnext(new_p._p)
+
+
+def apply_text_changes_to_docx(
+    source_path: Path,
+    target_path: Path,
+    paragraphs: list[str],
+    tables: list[list[list[str]]],
+) -> None:
+    """Apply edited paragraph and table text to a DOCX file while preserving Word styles.
+
+    Args:
+        source_path: Path to the original .docx file used as the style/layout template.
+        target_path: Path where the updated .docx file will be saved.
+        paragraphs: Ordered list of edited body paragraph strings.
+        tables: Ordered 3D list of edited table cell strings (table -> row -> cell).
+
+    Raises:
+        InvalidDocumentError: If the source document cannot be read or saved.
+    """
+    if not source_path.is_file():
+        raise InvalidDocumentError("Исходный файл документа не найден на диске.")
+
+    try:
+        source_bytes = source_path.read_bytes()
+        doc = DocxDocument(io.BytesIO(source_bytes))
+    except (PackageNotFoundError, zipfile.BadZipFile, ValueError, OSError) as exc:
+        raise InvalidDocumentError("Не удалось открыть документ .docx для сохранения.") from exc
+
+    body = doc.element.body
+
+    # 1. Обновляем текст в ячейках таблиц (с учётом объединённых ячеек)
+    for table_obj, new_rows in zip(doc.tables, tables):
+        for row_obj, new_row_cells in zip(table_obj.rows, new_rows):
+            unique_cells = []
+            seen_tcs: set[object] = set()
+            for cell in row_obj.cells:
+                if cell._tc not in seen_tcs:
+                    seen_tcs.add(cell._tc)
+                    unique_cells.append(cell)
+
+            for cell_obj, new_cell_text in zip(unique_cells, new_row_cells):
+                if _normalize_text(cell_obj.text.strip()) != _normalize_text(new_cell_text.strip()):
+                    if cell_obj.paragraphs:
+                        _update_paragraph_preserving_style(cell_obj.paragraphs[0], new_cell_text)
+                        for extra_p in cell_obj.paragraphs[1:]:
+                            _update_paragraph_preserving_style(extra_p, "")
+                    else:
+                        cell_obj.text = _normalize_text(new_cell_text)
+
+    # 2. Обновляем абзацы документа через SequenceMatcher (не трогая неизменённые)
+    doc_paragraphs = list(doc.paragraphs)
+    old_texts = [_normalize_text(p.text) for p in doc_paragraphs]
+    new_texts = [_normalize_text(t) for t in paragraphs]
+
+    if not doc_paragraphs and new_texts:
+        for text_item in new_texts:
+            doc.add_paragraph(text_item)
+    elif doc_paragraphs:
+        matcher = difflib.SequenceMatcher(None, old_texts, new_texts)
+        for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
+            if tag == "equal":
+                continue
+
+            if tag == "replace":
+                old_slice = doc_paragraphs[i1:i2]
+                new_slice = new_texts[j1:j2]
+                common_len = min(len(old_slice), len(new_slice))
+
+                for k in range(common_len):
+                    _update_paragraph_preserving_style(old_slice[k], new_slice[k])
+
+                if len(new_slice) > common_len:
+                    anchor = old_slice[common_len - 1]
+                    for extra_text in reversed(new_slice[common_len:]):
+                        _insert_paragraph_after(anchor, extra_text)
+                elif len(old_slice) > common_len:
+                    for extra_p in old_slice[common_len:]:
+                        if _paragraph_has_protected_xml(extra_p):
+                            _update_paragraph_preserving_style(extra_p, "")
+                        else:
+                            body.remove(extra_p._p)
+
+            elif tag == "insert":
+                new_slice = new_texts[j1:j2]
+                if i1 > 0:
+                    anchor = doc_paragraphs[i1 - 1]
+                    for extra_text in reversed(new_slice):
+                        _insert_paragraph_after(anchor, extra_text)
+                else:
+                    first_p = doc_paragraphs[0]
+                    for extra_text in new_slice:
+                        inserted = first_p.insert_paragraph_before(extra_text)
+                        if first_p.style is not None:
+                            try:
+                                inserted.style = first_p.style
+                            except (ValueError, KeyError):
+                                pass
+
+            elif tag == "delete":
+                for del_p in doc_paragraphs[i1:i2]:
+                    if _paragraph_has_protected_xml(del_p):
+                        _update_paragraph_preserving_style(del_p, "")
+                    else:
+                        body.remove(del_p._p)
+
+    try:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(str(target_path))
+    except OSError as exc:
+        raise InvalidDocumentError("Не удалось записать изменения в файл на диске.") from exc

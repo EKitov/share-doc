@@ -6,7 +6,14 @@
     <title>{{ document.title }} — ShareDoc</title>
     <link rel="stylesheet" href="/static/css/style.css">
 </head>
-<body class="reader-body" data-document-id="{{ document.id }}">
+<body
+    class="reader-body {% if not can_edit %}viewer-mode{% endif %}"
+    data-document-id="{{ document.id }}"
+    data-document-title="{{ document.title }}"
+    data-user-role="{{ user_role }}"
+    data-can-edit="{{ 'true' if can_edit else 'false' }}"
+    data-is-owner="{{ 'true' if is_owner else 'false' }}"
+>
     <header class="top-bar reader-bar">
         <div class="top-bar-left">
             <div class="brand-icon small">
@@ -17,7 +24,11 @@
             </div>
             <div class="reader-doc-meta">
                 <span class="top-bar-title reader-title" title="{{ document.title }}">{{ document.title }}</span>
-                <span class="reader-mode-badge">Режим чтения</span>
+                {% if can_edit %}
+                    <span class="reader-mode-badge editable">Режим редактирования</span>
+                {% else %}
+                    <span class="reader-mode-badge viewer">Только просмотр (без копирования)</span>
+                {% endif %}
             </div>
         </div>
 
@@ -32,8 +43,34 @@
             </div>
         </div>
 
+        <!-- Правая панель действий по ролям -->
         <div class="top-bar-right">
+            {% if can_edit %}
+            <button
+                type="button"
+                id="save-doc-btn"
+                class="btn-primary-doc"
+                title="Сохранить изменения в текущем файле (Ctrl+S)"
+            >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+                    <polyline points="17 21 17 13 7 13 7 21"/>
+                    <polyline points="7 3 7 8 15 8"/>
+                </svg>
+                <span>Сохранить</span>
+            </button>
+            {% endif %}
+
             {% if is_owner %}
+            <button
+                type="button"
+                id="save-as-doc-btn"
+                class="btn-secondary-doc"
+                title="Сохранить копию с текущими изменениями в вашем пространстве"
+            >
+                Сохранить как...
+            </button>
+
             <button
                 type="button"
                 id="reader-access-btn"
@@ -49,13 +86,12 @@
                 </svg>
                 Доступ
             </button>
-            {% endif %}
 
             <a
-                href="/api/documents/{{ document.id }}/content"
-                download="{{ document.title }}"
+                href="/api/documents/{{ document.id }}/download"
+                id="download-doc-link"
                 class="btn-secondary-doc"
-                title="Скачать оригинальный .docx"
+                title="Скачать файл .docx (только для владельца)"
             >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -64,6 +100,7 @@
                 </svg>
                 Скачать
             </a>
+            {% endif %}
 
             <button type="button" id="close-doc-btn" class="btn-close-doc">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -75,6 +112,8 @@
         </div>
     </header>
 
+    <div id="reader-toast" class="toast hidden" role="status"></div>
+
     <main class="reader-canvas" id="reader-canvas">
         <div id="reader-loading" class="reader-status-box">
             <div class="spinner"></div>
@@ -83,13 +122,67 @@
 
         <div id="reader-error" class="reader-status-box error hidden"></div>
 
-        <!-- Контейнер для отрендеренных страниц Word -->
         <div id="docx-zoom-stage" class="docx-zoom-stage">
             <div id="docx-container"></div>
         </div>
     </main>
 
-    <!-- Библиотеки для точного рендеринга DOCX со стилями и страницами -->
+    {% if is_owner %}
+    <!-- Модальное окно "Сохранить как..." (только для владельца) -->
+    <div id="save-as-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+        <div class="modal-window modal-window-sm">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title">Сохранить как...</h2>
+                    <p class="modal-subtitle">Создать новый файл с текущими изменениями в вашем каталоге</p>
+                </div>
+                <button type="button" id="save-as-close-x" class="modal-close-btn" aria-label="Закрыть">&times;</button>
+            </div>
+
+            <div id="save-as-error" class="error-banner hidden"></div>
+
+            <form id="save-as-form" class="auth-form">
+                <div class="form-group">
+                    <label for="save-as-title-input">Название нового файла (.docx)</label>
+                    <input
+                        type="text"
+                        id="save-as-title-input"
+                        placeholder="Например: Отчёт (копия).docx"
+                        required
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label>Права доступа к новому файлу</label>
+                    <label class="radio-option">
+                        <input type="radio" name="inherit_access" value="true" checked>
+                        <div>
+                            <div class="radio-title">С наследованием доступа</div>
+                            <div class="radio-desc">Все текущие редакторы и зрители получат те же роли на новый файл</div>
+                        </div>
+                    </label>
+                    <label class="radio-option">
+                        <input type="radio" name="inherit_access" value="false">
+                        <div>
+                            <div class="radio-title">Без наследования доступа</div>
+                            <div class="radio-desc">Доступ к новому файлу будет только у вас (владельца)</div>
+                        </div>
+                    </label>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" id="save-as-cancel-btn" class="btn-secondary-doc">
+                        Отмена
+                    </button>
+                    <button type="submit" id="save-as-submit-btn" class="btn-primary modal-btn-auto">
+                        Сохранить копию
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"></script>
     <script src="/static/js/access_modal.js"></script>
