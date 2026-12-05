@@ -157,5 +157,20 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    const readerAccessBtn = document.getElementById("reader-access-btn");
+    if (readerAccessBtn) {
+        readerAccessBtn.addEventListener("click", () => {
+            const docTitle = readerAccessBtn.dataset.docTitle || "";
+            if (typeof window.openAccessModal === "function") {
+                window.openAccessModal(documentId, docTitle, (info) => {
+                    // Если владелец передал права другому пользователю, прячем кнопку "Доступ"
+                    if (info?.ownershipTransferred) {
+                        readerAccessBtn.classList.add("hidden");
+                    }
+                });
+            }
+        });
+    }
+
     renderDocument();
 });

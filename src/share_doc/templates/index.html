@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ShareDoc — Мои документы</title>
+    <title>ShareDoc — Рабочее пространство</title>
     <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body class="workspace-body">
@@ -20,14 +20,56 @@
             <span class="top-bar-title">ShareDoc</span>
         </div>
 
-        <div class="top-bar-right">
-            <button type="button" class="icon-btn" title="Уведомления" aria-label="Уведомления">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-                    <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-                </svg>
+        <!-- Поиск файлов в рабочем пространстве -->
+        <div class="search-bar-wrap">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+                type="text"
+                id="workspace-search"
+                class="search-input"
+                placeholder="Поиск файлов по названию или владельцу..."
+                autocomplete="off"
+            >
+            <button type="button" id="search-clear-btn" class="search-clear-btn hidden" title="Очистить поиск">
+                &times;
             </button>
+        </div>
 
+        <div class="top-bar-right">
+            <!-- Колокольчик уведомлений -->
+            <div class="notif-menu-container">
+                <button
+                    type="button"
+                    id="notif-btn"
+                    class="icon-btn notif-btn"
+                    title="Уведомления"
+                    aria-label="Уведомления"
+                    aria-expanded="false"
+                >
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                        <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                    </svg>
+                    <span id="notif-badge" class="notif-badge hidden">0</span>
+                </button>
+
+                <div id="notif-dropdown" class="notif-dropdown hidden">
+                    <div class="notif-header">
+                        <span class="notif-title">Уведомления</span>
+                        <button type="button" id="notif-read-all-btn" class="notif-read-all-btn">
+                            Прочитать все
+                        </button>
+                    </div>
+                    <div id="notif-list" class="notif-list">
+                        <div class="notif-empty">Уведомлений пока нет</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Аватар и меню аккаунта -->
             <div class="avatar-menu-container">
                 <button
                     type="button"
@@ -70,10 +112,7 @@
         </div>
     </header>
 
-    <!-- Скрытый input для выбора .docx файла -->
     <input type="file" id="docx-file-input" accept=".docx" class="hidden">
-
-    <!-- Уведомление об ошибках/успехе загрузки -->
     <div id="toast" class="toast hidden" role="status"></div>
 
     <main class="workspace-main" id="workspace-main">
@@ -83,24 +122,13 @@
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                 <polyline points="14 2 14 8 20 8"/>
             </svg>
-            <p class="empty-state-text">У вас пока нет файлов</p>
+            <p id="empty-state-text" class="empty-state-text">У вас пока нет файлов</p>
         </div>
 
-        <!-- Раздел "Мои файлы" (сворачиваемый) -->
-        <section id="my-files-section" class="files-section hidden">
-            <button type="button" id="my-files-toggle" class="section-header" aria-expanded="true">
-                <svg class="section-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <polyline points="6 9 12 15 18 9"/>
-                </svg>
-                <span class="section-title">Мои файлы</span>
-                <span id="my-files-count" class="section-badge">0</span>
-            </button>
-
-            <div id="my-files-grid" class="files-grid"></div>
-        </section>
+        <!-- Контейнер всех разделов ("Мои файлы" + "Файлы <юзера>") -->
+        <div id="sections-container" class="sections-container hidden"></div>
     </main>
 
-    <!-- Кнопка загрузки в правом нижнем углу -->
     <button type="button" id="fab-upload-btn" class="fab-upload" title="Загрузить .docx файл (до 10 МБ)">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
             <line x1="12" y1="5" x2="12" y2="19"/>
@@ -109,6 +137,7 @@
         <span>Загрузить</span>
     </button>
 
+    <script src="/static/js/access_modal.js"></script>
     <script src="/static/js/main.js"></script>
 </body>
 </html>

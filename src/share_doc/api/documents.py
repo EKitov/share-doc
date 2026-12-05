@@ -1,41 +1,71 @@
-"""REST API endpoints for document upload, listing, preview, presence, and deletion."""
+"""REST API endpoints for documents, search, access control, and ownership transfer."""
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from share_doc.api.deps import get_current_user, get_optional_current_user
 from share_doc.core.exceptions import (
+    AccessAlreadyExistsError,
     DocumentNotFoundError,
     DocumentPermissionError,
     FileTooLargeError,
     InvalidDocumentError,
+    UserNotFoundError,
 )
 from share_doc.db.models import User
 from share_doc.db.session import get_db_session
-from share_doc.schemas.document import DocumentItemSchema, DocumentListResponse
+from share_doc.schemas.document import (
+    DocumentAccessListResponse,
+    DocumentItemSchema,
+    DocumentListResponse,
+    GrantAccessRequest,
+    TransferOwnershipRequest,
+    UpdateAccessRoleRequest,
+    UserSearchItemSchema,
+)
 from share_doc.services.document import (
     delete_owned_document,
     get_accessible_document,
-    list_owned_documents,
+    get_document_access_list,
+    grant_document_access,
+    list_workspace_documents,
     mark_document_active,
     mark_document_closed,
     resolve_disk_path,
+    revoke_collaborator_access,
+    search_users_for_access,
+    transfer_document_ownership,
+    update_collaborator_role,
     upload_docx_document,
 )
 from share_doc.services.docx_parser import render_first_page_svg
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
 
+DOCX_MEDIA_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
+
 
 @router.get("", response_model=DocumentListResponse)
 async def get_documents(
+    search: str | None = Query(default=None, max_length=128),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> DocumentListResponse:
-    """Return the list of documents owned by the authenticated user."""
-    my_files = await list_owned_documents(session, current_user)
-    return DocumentListResponse(my_files=my_files)
+    """Return owned files and shared sections grouped by owner, filtered by search."""
+    return await list_workspace_documents(session, current_user, search=search)
+
+
+@router.get("/users/search", response_model=list[UserSearchItemSchema])
+async def search_users(
+    q: str = Query(..., min_length=1, max_length=128),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[UserSearchItemSchema]:
+    """Search users by login or email when granting document access."""
+    return await search_users_for_access(session, current_user, q)
 
 
 @router.post(
@@ -83,6 +113,145 @@ async def get_document_thumbnail(
     )
 
 
+@router.get("/{document_id}/content")
+async def get_document_content(
+    document_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileResponse:
+    """Stream the raw .docx file for authorized users (reader view or download)."""
+    try:
+        document, _ = await get_accessible_document(session, current_user, document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    disk_path = resolve_disk_path(document.file_path)
+    if not disk_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Файл документа отсутствует на диске.",
+        )
+
+    return FileResponse(
+        path=disk_path,
+        media_type=DOCX_MEDIA_TYPE,
+        filename=document.title,
+    )
+
+
+@router.get("/{document_id}/access", response_model=DocumentAccessListResponse)
+async def list_document_access(
+    document_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentAccessListResponse:
+    """Get the list of users and roles with access to the document (owner only)."""
+    try:
+        return await get_document_access_list(session, current_user, document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.post("/{document_id}/access", response_model=DocumentAccessListResponse)
+async def grant_access(
+    document_id: int,
+    payload: GrantAccessRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentAccessListResponse:
+    """Grant 'editor' or 'viewer' access to a user by login or email (owner only)."""
+    try:
+        return await grant_document_access(
+            session,
+            current_user,
+            document_id,
+            payload.identifier,
+            payload.role,
+        )
+    except (DocumentNotFoundError, UserNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except AccessAlreadyExistsError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.patch(
+    "/{document_id}/access/{target_user_id}",
+    response_model=DocumentAccessListResponse,
+)
+async def change_user_role(
+    document_id: int,
+    target_user_id: int,
+    payload: UpdateAccessRoleRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentAccessListResponse:
+    """Update a collaborator's role on the document (owner only)."""
+    try:
+        return await update_collaborator_role(
+            session,
+            current_user,
+            document_id,
+            target_user_id,
+            payload.role,
+        )
+    except (DocumentNotFoundError, UserNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.delete(
+    "/{document_id}/access/{target_user_id}",
+    response_model=DocumentAccessListResponse,
+)
+async def revoke_access(
+    document_id: int,
+    target_user_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentAccessListResponse:
+    """Remove a collaborator's access to the document (owner only)."""
+    try:
+        return await revoke_collaborator_access(
+            session,
+            current_user,
+            document_id,
+            target_user_id,
+        )
+    except (DocumentNotFoundError, UserNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.post("/{document_id}/transfer-ownership", status_code=status.HTTP_204_NO_CONTENT)
+async def transfer_ownership(
+    document_id: int,
+    payload: TransferOwnershipRequest,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Transfer ownership of the document to another user and move the file on disk."""
+    try:
+        await transfer_document_ownership(
+            session,
+            current_user,
+            document_id,
+            payload.target_user_id,
+        )
+    except (DocumentNotFoundError, UserNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except InvalidDocumentError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/{document_id}/heartbeat", status_code=status.HTTP_204_NO_CONTENT)
 async def document_heartbeat(
     document_id: int,
@@ -123,42 +292,3 @@ async def delete_document(
     except DocumentPermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-DOCX_MEDIA_TYPE = (
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-)
-
-
-@router.get("/{document_id}/content")
-async def get_document_content(
-    document_id: int,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
-) -> FileResponse:
-    """Stream the raw .docx file for authorized users (reader view or download).
-
-    Args:
-        document_id: Target document primary key.
-        current_user: Authenticated user.
-        session: Active database session.
-
-    Returns:
-        FileResponse containing the binary .docx document.
-    """
-    try:
-        document, _ = await get_accessible_document(session, current_user, document_id)
-    except DocumentNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-    disk_path = resolve_disk_path(document.file_path)
-    if not disk_path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Файл документа отсутствует на диске.",
-        )
-
-    return FileResponse(
-        path=disk_path,
-        media_type=DOCX_MEDIA_TYPE,
-        filename=document.title,
-    )

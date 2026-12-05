@@ -1,20 +1,12 @@
-"""Pydantic schemas for document management and reader responses."""
+"""Pydantic schemas for documents, access control, workspace sections, and notifications."""
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ActiveCollaboratorSchema(BaseModel):
-    """User currently working on a document.
-
-    Attributes:
-        id: User primary key.
-        username: User's login name.
-        full_name: User's display name.
-        avatar_letter: Uppercase first letter of the username.
-        avatar_color: Hex color assigned to the user's avatar.
-    """
+    """User currently working on a document."""
 
     id: int
     username: str
@@ -24,42 +16,120 @@ class ActiveCollaboratorSchema(BaseModel):
 
 
 class DocumentItemSchema(BaseModel):
-    """Document summary card shown in the user's file list.
-
-    Attributes:
-        id: Document primary key.
-        title: Document display title.
-        created_at: Timestamp when the document was uploaded.
-        updated_at: Timestamp of the last modification.
-        role: Current user's role for this document.
-        thumbnail_url: URL of the first-page SVG preview image.
-        active_users: Users currently working on this document.
-    """
+    """Document summary card shown in the workspace."""
 
     id: int
     title: str
     created_at: datetime
     updated_at: datetime
     role: str
+    is_owner: bool
+    owner_username: str
     thumbnail_url: str
     active_users: list[ActiveCollaboratorSchema]
 
 
+class SharedOwnerSectionSchema(BaseModel):
+    """Collapsible section grouping foreign documents by their owner.
+
+    Attributes:
+        owner_id: Primary key of the files' owner.
+        owner_username: Username of the owner.
+        owner_full_name: Full name of the owner.
+        section_title: Display title (e.g., 'Файлы alex_dev').
+        files: List of documents owned by this user that the current user can access.
+    """
+
+    owner_id: int
+    owner_username: str
+    owner_full_name: str
+    section_title: str
+    files: list[DocumentItemSchema]
+
+
 class DocumentListResponse(BaseModel):
-    """Response containing the user's owned documents."""
+    """Workspace response containing owned files and shared sections grouped by owner."""
 
     my_files: list[DocumentItemSchema]
+    shared_sections: list[SharedOwnerSectionSchema]
 
 
 class DocumentBlockSchema(BaseModel):
-    """A single visual block inside the document reader (paragraph or table).
-
-    Attributes:
-        kind: Block type ('heading1', 'heading2', 'heading3', 'paragraph', 'table').
-        text: Text content for heading/paragraph blocks.
-        rows: 2D list of cell strings for table blocks.
-    """
+    """A single visual block inside the document reader."""
 
     kind: str
     text: str = ""
     rows: list[list[str]] = []
+
+
+class UserSearchItemSchema(BaseModel):
+    """User summary returned when searching users by login or email."""
+
+    id: int
+    username: str
+    email: str
+    full_name: str
+    avatar_letter: str
+    avatar_color: str
+
+
+class AccessEntrySchema(BaseModel):
+    """Single row in the document's access control list."""
+
+    user_id: int
+    username: str
+    email: str
+    full_name: str
+    avatar_letter: str
+    avatar_color: str
+    role: str
+    is_editing_now: bool
+
+
+class DocumentAccessListResponse(BaseModel):
+    """Full access list for a specific document."""
+
+    document_id: int
+    document_title: str
+    entries: list[AccessEntrySchema]
+
+
+class GrantAccessRequest(BaseModel):
+    """Payload to grant document access to a user by login/email and role."""
+
+    identifier: str = Field(..., min_length=1, max_length=255)
+    role: str = Field(..., pattern="^(editor|viewer)$")
+
+
+class UpdateAccessRoleRequest(BaseModel):
+    """Payload to change an existing collaborator's role."""
+
+    role: str = Field(..., pattern="^(editor|viewer)$")
+
+
+class TransferOwnershipRequest(BaseModel):
+    """Payload to transfer document ownership to another user."""
+
+    target_user_id: int
+
+
+class NotificationItemSchema(BaseModel):
+    """Single notification entry shown in the notification bell."""
+
+    id: int
+    event_type: str
+    actor_username: str | None
+    actor_full_name: str | None
+    document_id: int | None
+    document_title: str | None
+    role_name: str | None
+    message: str
+    is_read: bool
+    created_at: datetime
+
+
+class NotificationListResponse(BaseModel):
+    """Response with unread count and recent notifications."""
+
+    unread_count: int
+    items: list[NotificationItemSchema]

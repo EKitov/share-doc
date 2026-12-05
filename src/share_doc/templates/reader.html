@@ -33,6 +33,24 @@
         </div>
 
         <div class="top-bar-right">
+            {% if is_owner %}
+            <button
+                type="button"
+                id="reader-access-btn"
+                class="btn-secondary-doc"
+                data-doc-title="{{ document.title }}"
+                title="Управление ролями и доступом к файлу"
+            >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                    <circle cx="9" cy="7" r="4"/>
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                </svg>
+                Доступ
+            </button>
+            {% endif %}
+
             <a
                 href="/api/documents/{{ document.id }}/content"
                 download="{{ document.title }}"
@@ -74,6 +92,7 @@
     <!-- Библиотеки для точного рендеринга DOCX со стилями и страницами -->
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"></script>
+    <script src="/static/js/access_modal.js"></script>
     <script src="/static/js/reader.js"></script>
 </body>
 </html>

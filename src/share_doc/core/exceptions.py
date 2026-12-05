@@ -31,3 +31,10 @@ class InvalidDocumentError(ShareDocError):
 
 class FileTooLargeError(InvalidDocumentError):
     """Raised when an uploaded file exceeds the maximum allowed size."""
+
+class UserNotFoundError(ShareDocError):
+    """Raised when a target user cannot be found by login, email, or ID."""
+
+
+class AccessAlreadyExistsError(ShareDocError):
+    """Raised when trying to grant access to a user who already has access."""

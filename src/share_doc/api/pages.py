@@ -76,7 +76,7 @@ async def reader_page(
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
 
     try:
-        document, _ = await get_accessible_document(session, current_user, document_id)
+        document, access = await get_accessible_document(session, current_user, document_id)
         await mark_document_active(session, current_user, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -94,5 +94,6 @@ async def reader_page(
         context={
             "user": user_data,
             "document": document,
+            "is_owner": access.role.name == "owner",
         },
     )
