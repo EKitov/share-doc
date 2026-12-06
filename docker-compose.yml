@@ -1,7 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: collab_docs_db
+    container_name: share_doc_db
     restart: unless-stopped
     env_file:
       - .env
@@ -10,10 +10,30 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-collab_user} -d ${POSTGRES_DB:-collab_docs}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: share_doc_app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      STORAGE_DIR: /app/documents
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./documents:/app/documents
 
 volumes:
   postgres_data:
