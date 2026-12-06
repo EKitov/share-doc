@@ -84,5 +84,4 @@ jobs:
         run: alembic upgrade head
 
       - name: Run Pytest (unit + integration)
-        run: |
-          pytest -v || [ $? -eq 5 ]
+        run: pytest -v
