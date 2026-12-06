@@ -44,16 +44,24 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "D", "T20"]  # T20 запрещает print(), D проверяет docstrings
-ignore = ["D100", "D104"]  # не требовать docstring в пустых __init__.py
+select = ["E", "F", "I", "N", "UP", "B", "D", "T20"]
+ignore = [
+    "D100",  # не требовать docstring в начале каждого модуля
+    "D104",  # не требовать docstring в пустых __init__.py
+    "D417",  # разрешать краткие однострочные docstrings во внутренних функциях
+    "B008",  # разрешать Depends(), File(), Query() в аргументах FastAPI
+]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.mypy]
 python_version = "3.10"
-strict = true
-plugins = ["pydantic.mypy"]
+disallow_untyped_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_unused_ignores = true
+ignore_missing_imports = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]

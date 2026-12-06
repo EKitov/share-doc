@@ -20,9 +20,11 @@ from share_doc.schemas.document import (
     DocumentItemSchema,
     DocumentListResponse,
     GrantAccessRequest,
+    SaveAsDocumentRequest,
+    SaveDocumentRequest,
     TransferOwnershipRequest,
     UpdateAccessRoleRequest,
-    UserSearchItemSchema, SaveAsDocumentRequest, SaveDocumentRequest,
+    UserSearchItemSchema,
 )
 from share_doc.services.document import (
     delete_owned_document,
@@ -32,12 +34,15 @@ from share_doc.services.document import (
     list_workspace_documents,
     mark_document_active,
     mark_document_closed,
+    require_document_owner,
     resolve_disk_path,
     revoke_collaborator_access,
+    save_document_as,
+    save_document_changes,
     search_users_for_access,
     transfer_document_ownership,
     update_collaborator_role,
-    upload_docx_document, save_document_as, save_document_changes,
+    upload_docx_document,
 )
 from share_doc.services.docx_parser import render_first_page_svg
 

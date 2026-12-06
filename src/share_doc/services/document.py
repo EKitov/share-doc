@@ -35,8 +35,10 @@ from share_doc.schemas.document import (
     DocumentAccessListResponse,
     DocumentItemSchema,
     DocumentListResponse,
+    SaveAsDocumentRequest,
+    SaveDocumentRequest,
     SharedOwnerSectionSchema,
-    UserSearchItemSchema, SaveDocumentRequest, SaveAsDocumentRequest,
+    UserSearchItemSchema,
 )
 from share_doc.services.docx_parser import apply_text_changes_to_docx, validate_docx_bytes
 from share_doc.services.notification import create_access_notification

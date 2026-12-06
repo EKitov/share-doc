@@ -8,7 +8,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from share_doc.api.deps import get_optional_current_user
-from share_doc.core.exceptions import DocumentNotFoundError, InvalidDocumentError
+from share_doc.core.exceptions import DocumentNotFoundError
 from share_doc.db.models import User
 from share_doc.db.session import get_db_session
 from share_doc.services.auth import build_user_response
@@ -17,7 +17,6 @@ from share_doc.services.document import (
     mark_document_active,
     resolve_disk_path,
 )
-from share_doc.services.docx_parser import parse_docx_blocks
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))

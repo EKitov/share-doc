@@ -1,11 +1,12 @@
 """Utilities for validating, reading, and generating first-page previews of DOCX files."""
 
+import difflib
 import html
 import io
 import textwrap
 import zipfile
-import difflib
 from pathlib import Path
+from typing import Any
 
 from docx import Document as DocxDocument
 from docx.opc.exceptions import PackageNotFoundError
@@ -35,7 +36,8 @@ def validate_docx_bytes(content: bytes) -> None:
     try:
         DocxDocument(io.BytesIO(content))
     except (PackageNotFoundError, zipfile.BadZipFile, ValueError, KeyError) as exc:
-        raise InvalidDocumentError("Не удалось прочитать файл .docx (возможно, он повреждён).") from exc
+        msg = "Не удалось прочитать файл .docx (возможно, он повреждён)."
+        raise InvalidDocumentError(msg) from exc
 
 
 def parse_docx_blocks(file_path: Path) -> list[DocumentBlockSchema]:
@@ -101,7 +103,7 @@ def render_first_page_svg(file_path: Path) -> str:
     Returns:
         SVG markup string representing a miniature first page.
     """
-    lines: list[tuple[str, bool]] = []  # (text, is_heading)
+    lines: list[tuple[str, bool]] = []
 
     try:
         blocks = parse_docx_blocks(file_path)
@@ -152,14 +154,21 @@ def render_first_page_svg(file_path: Path) -> str:
         )
 
     content_svg = "\n    ".join(svg_lines)
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 208" width="160" height="208">
-    <rect x="2" y="2" width="156" height="204" rx="6" fill="#ffffff" stroke="#d8dee6" stroke-width="1.5"/>
-    <rect x="2" y="2" width="156" height="6" rx="3" fill="#2563eb"/>
-    {content_svg}
-    <rect x="108" y="182" width="40" height="16" rx="4" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
-    <text x="128" y="193" text-anchor="middle" font-size="7.5" font-weight="700"
-          fill="#2563eb" font-family="Segoe UI, Arial, sans-serif">DOCX</text>
-</svg>"""
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 208" '
+        'width="160" height="208">\n'
+        '    <rect x="2" y="2" width="156" height="204" rx="6" fill="#ffffff" '
+        'stroke="#d8dee6" stroke-width="1.5"/>\n'
+        '    <rect x="2" y="2" width="156" height="6" rx="3" fill="#2563eb"/>\n'
+        f"    {content_svg}\n"
+        '    <rect x="108" y="182" width="40" height="16" rx="4" fill="#eff6ff" '
+        'stroke="#bfdbfe" stroke-width="1"/>\n'
+        '    <text x="128" y="193" text-anchor="middle" font-size="7.5" '
+        'font-weight="700" fill="#2563eb" '
+        'font-family="Segoe UI, Arial, sans-serif">DOCX</text>\n'
+        "</svg>"
+    )
+
 
 def _normalize_text(value: str) -> str:
     """Normalize non-breaking spaces and line endings for accurate text comparison."""
@@ -196,7 +205,7 @@ def _update_paragraph_preserving_style(paragraph: Paragraph, new_text: str) -> N
 
 def _insert_paragraph_after(anchor: Paragraph, text: str) -> None:
     """Insert a new paragraph immediately after an anchor paragraph with the same style."""
-    new_p = anchor._parent.add_paragraph(_normalize_text(text))
+    new_p = anchor.insert_paragraph_before(_normalize_text(text))
     if anchor.style is not None:
         try:
             new_p.style = anchor.style
@@ -233,26 +242,29 @@ def apply_text_changes_to_docx(
 
     body = doc.element.body
 
-    # 1. Обновляем текст в ячейках таблиц (с учётом объединённых ячеек)
-    for table_obj, new_rows in zip(doc.tables, tables):
-        for row_obj, new_row_cells in zip(table_obj.rows, new_rows):
-            unique_cells = []
+    for table_obj, new_rows in zip(doc.tables, tables, strict=False):
+        for row_obj, new_row_cells in zip(table_obj.rows, new_rows, strict=False):
+            unique_cells: list[Any] = []
             seen_tcs: set[object] = set()
             for cell in row_obj.cells:
                 if cell._tc not in seen_tcs:
                     seen_tcs.add(cell._tc)
                     unique_cells.append(cell)
 
-            for cell_obj, new_cell_text in zip(unique_cells, new_row_cells):
-                if _normalize_text(cell_obj.text.strip()) != _normalize_text(new_cell_text.strip()):
+            for cell_obj, new_cell_text in zip(unique_cells, new_row_cells, strict=False):
+                old_cell = _normalize_text(cell_obj.text.strip())
+                new_cell = _normalize_text(new_cell_text.strip())
+                if old_cell != new_cell:
                     if cell_obj.paragraphs:
-                        _update_paragraph_preserving_style(cell_obj.paragraphs[0], new_cell_text)
+                        _update_paragraph_preserving_style(
+                            cell_obj.paragraphs[0],
+                            new_cell_text,
+                        )
                         for extra_p in cell_obj.paragraphs[1:]:
                             _update_paragraph_preserving_style(extra_p, "")
                     else:
                         cell_obj.text = _normalize_text(new_cell_text)
 
-    # 2. Обновляем абзацы документа через SequenceMatcher (не трогая неизменённые)
     doc_paragraphs = list(doc.paragraphs)
     old_texts = [_normalize_text(p.text) for p in doc_paragraphs]
     new_texts = [_normalize_text(t) for t in paragraphs]
