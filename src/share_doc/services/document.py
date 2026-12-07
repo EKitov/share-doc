@@ -752,6 +752,10 @@ async def save_document_changes(
         target_path=disk_path,
         paragraphs=payload.paragraphs,
         tables=payload.tables,
+        formatted_paragraphs=payload.formatted_paragraphs,
+        formatted_tables=payload.formatted_tables,
+        paragraph_alignments=payload.paragraph_alignments,
+        paragraph_styles=payload.paragraph_styles,
     )
 
     now = datetime.now(timezone.utc)
@@ -798,6 +802,10 @@ async def save_document_as(
         target_path=new_disk_path,
         paragraphs=payload.paragraphs,
         tables=payload.tables,
+        formatted_paragraphs=payload.formatted_paragraphs,
+        formatted_tables=payload.formatted_tables,
+        paragraph_alignments=payload.paragraph_alignments,
+        paragraph_styles=payload.paragraph_styles,
     )
 
     owner_role = await _get_role_by_name(session, RoleName.OWNER.value)

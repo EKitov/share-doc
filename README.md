@@ -202,3 +202,14 @@ pre-commit run --all-files
   * [Архитектура, выбор стека, алгоритмы и диаграммы (`docs/DESIGN.md`)](docs/DESIGN.md)
   * [Отчёт о реализации и выводы (`docs/REPORT.md`)](docs/REPORT.md)
   * [Конфигурация CI GitHub Actions (`.github/workflows/ci.yml`)](.github/workflows/ci.yml)
+
+
+## Docker на Windows 11
+
+Краткая инструкция по запуску находится в [DOCKER_RU.md](DOCKER_RU.md). После создания `.env` из `.env.example` проект запускается командами:
+
+```powershell
+docker compose up --build -d
+```
+
+Откройте <http://localhost:8000>.
