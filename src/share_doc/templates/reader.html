@@ -114,6 +114,58 @@
 
     <div id="reader-toast" class="toast hidden" role="status"></div>
 
+    {% if can_edit %}
+    <div class="word-toolbar" id="word-toolbar" role="toolbar" aria-label="Форматирование текста">
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="bold" title="Жирный (Ctrl+B)"><b>B</b></button>
+            <button type="button" class="toolbar-btn" data-command="italic" title="Курсив (Ctrl+I)"><i>I</i></button>
+            <button type="button" class="toolbar-btn" data-command="underline" title="Подчёркнутый (Ctrl+U)"><u>U</u></button>
+            <button type="button" class="toolbar-btn" data-command="strikeThrough" title="Зачёркнутый"><s>S</s></button>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group toolbar-fonts">
+            <select id="font-family" title="Шрифт">
+                <option value="Arial">Arial</option><option value="Times New Roman">Times New Roman</option>
+                <option value="Calibri">Calibri</option><option value="Georgia">Georgia</option>
+                <option value="Verdana">Verdana</option><option value="Courier New">Courier New</option>
+            </select>
+            <select id="font-size" title="Размер шрифта">
+                <option value="2">10</option><option value="3" selected>12</option><option value="4">14</option>
+                <option value="5">18</option><option value="6">24</option><option value="7">36</option>
+            </select>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <label class="color-tool" title="Цвет текста">A <input type="color" id="text-color" value="#000000" aria-label="Цвет текста"></label>
+            <label class="color-tool highlight-tool" title="Цвет выделения">▰ <input type="color" id="highlight-color" value="#fff2a8" aria-label="Цвет выделения"></label>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="justifyLeft" title="По левому краю">☰</button>
+            <button type="button" class="toolbar-btn" data-command="justifyCenter" title="По центру">≡</button>
+            <button type="button" class="toolbar-btn" data-command="justifyRight" title="По правому краю">☷</button>
+            <button type="button" class="toolbar-btn" data-command="justifyFull" title="По ширине">▤</button>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <select id="paragraph-format" title="Стиль абзаца">
+                <option value="p">Обычный текст</option><option value="h1">Заголовок 1</option>
+                <option value="h2">Заголовок 2</option><option value="h3">Заголовок 3</option>
+            </select>
+            <button type="button" class="toolbar-btn" data-command="insertUnorderedList" title="Маркированный список">• ≡</button>
+            <button type="button" class="toolbar-btn" data-command="insertOrderedList" title="Нумерованный список">1. ≡</button>
+            <button type="button" class="toolbar-btn" data-command="outdent" title="Уменьшить отступ">⇤</button>
+            <button type="button" class="toolbar-btn" data-command="indent" title="Увеличить отступ">⇥</button>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="undo" title="Отменить (Ctrl+Z)">↶</button>
+            <button type="button" class="toolbar-btn" data-command="redo" title="Повторить (Ctrl+Y)">↷</button>
+            <button type="button" class="toolbar-btn" id="insert-link-btn" title="Вставить ссылку">🔗</button>
+        </div>
+    </div>
+    {% endif %}
+
     <main class="reader-canvas" id="reader-canvas">
         <div id="reader-loading" class="reader-status-box">
             <div class="spinner"></div>

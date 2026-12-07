@@ -154,6 +154,10 @@ document.addEventListener("DOMContentLoaded", () => {
                         }
                     });
                     tables.push(rows);
+                } else if (tag === "ul" || tag === "ol") {
+                    child.querySelectorAll(":scope > li").forEach((item) => {
+                        paragraphs.push(extractParagraphText(item));
+                    });
                 } else if (tag === "p" || tag === "div" || /^h[1-6]$/.test(tag)) {
                     paragraphs.push(extractParagraphText(child));
                 }
@@ -161,6 +165,188 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         return { paragraphs, tables };
+    }
+
+    function cssColorToHex(value) {
+        if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)") return null;
+        const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+        if (!match) return null;
+        return "#" + match.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, "0")).join("");
+    }
+
+    function collectFormattedParagraphs() {
+        const result = [];
+        const articles = docxContainer.querySelectorAll("section.docx > article");
+        const collectRuns = (block) => {
+            const runs = [];
+            const walk = (node) => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    if (!node.nodeValue) return;
+                    const parent = node.parentElement || block;
+                    const style = window.getComputedStyle(parent);
+                    const sizePx = Number.parseFloat(style.fontSize);
+                    const run = {
+                        text: node.nodeValue,
+                        href: parent.closest("a")?.getAttribute("href") || null,
+                        bold: Number.parseInt(style.fontWeight, 10) >= 600 || style.fontWeight === "bold",
+                        italic: style.fontStyle === "italic",
+                        underline: style.textDecorationLine.includes("underline"),
+                        strike: style.textDecorationLine.includes("line-through"),
+                        color: cssColorToHex(style.color),
+                        highlight: cssColorToHex(style.backgroundColor),
+                        font: style.fontFamily.split(",")[0].replace(/[\"']/g, "").trim() || null,
+                        size: Number.isFinite(sizePx) ? Math.round(sizePx * 0.75 * 10) / 10 : null,
+                    };
+                    const previous = runs[runs.length - 1];
+                    if (previous && Object.keys(run).every((key) => key === "text" || previous[key] === run[key])) {
+                        previous.text += run.text;
+                    } else {
+                        runs.push(run);
+                    }
+                    return;
+                }
+                if (node.nodeType !== Node.ELEMENT_NODE) return;
+                if (["SCRIPT", "STYLE"].includes(node.tagName)) return;
+                Array.from(node.childNodes).forEach(walk);
+            };
+            walk(block);
+            return runs;
+        };
+        articles.forEach((article) => {
+            Array.from(article.children).forEach((block) => {
+                const tag = block.tagName.toLowerCase();
+                if (tag === "table") return;
+                if (tag === "ul" || tag === "ol") {
+                    block.querySelectorAll(":scope > li").forEach((item) => result.push(collectRuns(item)));
+                } else {
+                    result.push(collectRuns(block));
+                }
+            });
+        });
+        return result;
+    }
+
+    function collectParagraphMetadata() {
+        const alignments = [];
+        const styles = [];
+        docxContainer.querySelectorAll("section.docx > article").forEach((article) => {
+            Array.from(article.children).forEach((block) => {
+                const tag = block.tagName.toLowerCase();
+                if (tag === "table") return;
+                if (tag === "ul" || tag === "ol") {
+                    block.querySelectorAll(":scope > li").forEach((item) => {
+                        const align = window.getComputedStyle(item).textAlign;
+                        alignments.push(["left", "center", "right", "justify"].includes(align) ? align : "left");
+                        styles.push(tag === "ul" ? "li-ul" : "li-ol");
+                    });
+                    return;
+                }
+                const align = window.getComputedStyle(block).textAlign;
+                alignments.push(["left", "center", "right", "justify"].includes(align) ? align : "left");
+                styles.push(["h1", "h2", "h3"].includes(tag) ? tag : "p");
+            });
+        });
+        return { alignments, styles };
+    }
+
+    function collectFormattedTables() {
+        const result = [];
+        docxContainer.querySelectorAll("section.docx > article table").forEach((table) => {
+            const rows = [];
+            table.querySelectorAll("tr").forEach((tr) => {
+                const cells = [];
+                tr.querySelectorAll("td, th").forEach((cell) => {
+                    const runs = [];
+                    const walk = (node) => {
+                        if (node.nodeType === Node.TEXT_NODE) {
+                            if (!node.nodeValue) return;
+                            const parent = node.parentElement || cell;
+                            const style = window.getComputedStyle(parent);
+                            const sizePx = Number.parseFloat(style.fontSize);
+                            runs.push({
+                                text: node.nodeValue,
+                                href: parent.closest("a")?.getAttribute("href") || null,
+                                bold: Number.parseInt(style.fontWeight, 10) >= 600 || style.fontWeight === "bold",
+                                italic: style.fontStyle === "italic",
+                                underline: style.textDecorationLine.includes("underline"),
+                                strike: style.textDecorationLine.includes("line-through"),
+                                color: cssColorToHex(style.color),
+                                highlight: cssColorToHex(style.backgroundColor),
+                                font: style.fontFamily.split(",")[0].replace(/[\"']/g, "").trim() || null,
+                                size: Number.isFinite(sizePx) ? Math.round(sizePx * 0.75 * 10) / 10 : null,
+                            });
+                            return;
+                        }
+                        if (node.nodeType === Node.ELEMENT_NODE) Array.from(node.childNodes).forEach(walk);
+                    };
+                    walk(cell);
+                    cells.push(runs);
+                });
+                if (cells.length) rows.push(cells);
+            });
+            result.push(rows);
+        });
+        return result;
+    }
+
+    function setupFormattingToolbar() {
+        const toolbar = document.getElementById("word-toolbar");
+        if (!toolbar || !canEdit) return;
+        let savedRange = null;
+        const rememberSelection = () => {
+            const selection = window.getSelection();
+            if (selection && selection.rangeCount && docxContainer.contains(selection.anchorNode)) {
+                savedRange = selection.getRangeAt(0).cloneRange();
+            }
+        };
+        const restoreSelection = () => {
+            if (!savedRange) return;
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(savedRange);
+        };
+        document.addEventListener("selectionchange", rememberSelection);
+        toolbar.addEventListener("mousedown", (event) => {
+            if (event.target.closest("button")) event.preventDefault();
+        });
+        toolbar.querySelectorAll("[data-command]").forEach((button) => {
+            button.addEventListener("click", () => {
+                restoreSelection();
+                document.execCommand(button.dataset.command, false, null);
+                rememberSelection();
+            });
+        });
+        document.getElementById("font-family")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("fontName", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("font-size")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("fontSize", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("text-color")?.addEventListener("input", (event) => {
+            restoreSelection();
+            document.execCommand("foreColor", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("highlight-color")?.addEventListener("input", (event) => {
+            restoreSelection();
+            document.execCommand("hiliteColor", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("paragraph-format")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("formatBlock", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("insert-link-btn")?.addEventListener("click", () => {
+            restoreSelection();
+            const url = window.prompt("Введите адрес ссылки:", "https://");
+            if (url) document.execCommand("createLink", false, url);
+            rememberSelection();
+        });
     }
 
     function enableInlineTextEditing() {
@@ -185,6 +371,11 @@ document.addEventListener("DOMContentLoaded", () => {
     async function saveCurrentDocument() {
         if (!canEdit || !saveBtn) return;
         const payload = collectEditedContent();
+        payload.formatted_paragraphs = collectFormattedParagraphs();
+        payload.formatted_tables = collectFormattedTables();
+        const paragraphMetadata = collectParagraphMetadata();
+        payload.paragraph_alignments = paragraphMetadata.alignments;
+        payload.paragraph_styles = paragraphMetadata.styles;
 
         saveBtn.disabled = true;
         try {
@@ -263,6 +454,10 @@ document.addEventListener("DOMContentLoaded", () => {
                         inherit_access: inheritAccess,
                         paragraphs: content.paragraphs,
                         tables: content.tables,
+                        formatted_paragraphs: collectFormattedParagraphs(),
+                        formatted_tables: collectFormattedTables(),
+                        paragraph_alignments: collectParagraphMetadata().alignments,
+                        paragraph_styles: collectParagraphMetadata().styles,
                     }),
                 });
 
@@ -381,6 +576,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             loadingBox.classList.add("hidden");
             enableInlineTextEditing();
+            setupFormattingToolbar();
             setupPageCounter();
         } catch (err) {
             loadingBox.classList.add("hidden");
