@@ -279,8 +279,9 @@
                             { method: "DELETE" }
                         );
                         const data = await resp.json().catch(() => null);
-                        if (resp.ok && data) {
-                            renderAccessEntries(data.entries);
+                        if (resp.ok) {
+                            row.remove();
+                            await fetchAndRenderAccessList();
                             notify(`Доступ для @${entry.username} отозван`, "success");
                             onAccessUpdatedCallback?.();
                         } else {

@@ -552,6 +552,8 @@ async def revoke_collaborator_access(
         raise UserNotFoundError("У выбранного пользователя нет доступа к этому файлу.")
 
     await session.delete(target_entry)
+    if target_entry in document.access_entries:
+        document.access_entries.remove(target_entry)
     await create_access_notification(
         session,
         recipient_id=target_user_id,
