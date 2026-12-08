@@ -98,6 +98,8 @@ async def test_websocket_merges_and_persists_edits(
             merged = str(alice["body"])
             assert merged == str(bob["body"]) == str(viewer["body"])
             assert "Алиса" in merged and "Борис" in merged
+            left.send_bytes(b"\x04")
+            assert left.receive_bytes() == b"\x04"
 
             alice_awareness = Awareness(alice)
             alice_awareness.set_local_state({"user": {"name": "Someone else"}})

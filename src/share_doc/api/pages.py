@@ -13,6 +13,7 @@ from share_doc.db.models import User
 from share_doc.db.session import get_db_session
 from share_doc.services.auth import build_user_response
 from share_doc.services.document import (
+    collaboration_enabled,
     get_accessible_document,
     mark_document_active,
     resolve_disk_path,
@@ -88,6 +89,7 @@ async def reader_page(
 
     role_name = access.role.name
     user_data = build_user_response(current_user)
+    collaborative = await collaboration_enabled(session, document_id)
     return templates.TemplateResponse(
         request=request,
         name="reader.html",
@@ -97,5 +99,6 @@ async def reader_page(
             "user_role": role_name,
             "is_owner": role_name == "owner",
             "can_edit": role_name in ("owner", "editor"),
+            "collaborative": collaborative,
         },
     )

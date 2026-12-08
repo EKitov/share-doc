@@ -1,5 +1,8 @@
 """REST API endpoints for documents, search, access control, and ownership transfer."""
 
+import asyncio
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +30,9 @@ from share_doc.schemas.document import (
     UpdateAccessRoleRequest,
     UserSearchItemSchema,
 )
+from share_doc.services.collaborative_docx import export_docx
 from share_doc.services.document import (
+    collaboration_enabled,
     delete_owned_document,
     get_accessible_document,
     get_document_access_list,
@@ -35,12 +40,14 @@ from share_doc.services.document import (
     list_workspace_documents,
     mark_document_active,
     mark_document_closed,
+    read_collaboration_snapshot,
     require_document_owner,
     resolve_disk_path,
     revoke_collaborator_access,
     save_document_as,
     save_document_changes,
     search_users_for_access,
+    start_document_collaboration,
     transfer_document_ownership,
     update_collaborator_role,
     upload_docx_document,
@@ -130,6 +137,12 @@ async def get_document_content(
         document, _ = await get_accessible_document(session, current_user, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    if await collaboration_enabled(session, document_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Документ открыт в совместном режиме. Обновите страницу.",
+        )
 
     disk_path = resolve_disk_path(document.file_path)
     if not disk_path.is_file():
@@ -304,7 +317,7 @@ async def download_document(
     document_id: int,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
-) -> FileResponse:
+) -> Response:
     """Download the .docx file as an attachment (strictly owner only)."""
     try:
         document, _ = await require_document_owner(session, current_user, document_id)
@@ -320,11 +333,43 @@ async def download_document(
             detail="Файл документа отсутствует на диске.",
         )
 
+    state = await read_collaboration_snapshot(session, document_id)
+    if state is not None:
+        try:
+            contents = await asyncio.to_thread(export_docx, disk_path, state)
+        except InvalidDocumentError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(
+            content=contents,
+            media_type=DOCX_MEDIA_TYPE,
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.title)}"
+            },
+        )
+
     return FileResponse(
         path=disk_path,
         media_type=DOCX_MEDIA_TYPE,
         filename=document.title,
     )
+
+
+@router.post("/{document_id}/collaboration", status_code=status.HTTP_204_NO_CONTENT)
+async def enable_collaboration(
+    document_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    """Let the owner activate the collaborative editor for a supported Word file."""
+    try:
+        await start_document_collaboration(session, current_user, document_id)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except DocumentPermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except InvalidDocumentError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.put("/{document_id}/save", response_model=DocumentItemSchema)

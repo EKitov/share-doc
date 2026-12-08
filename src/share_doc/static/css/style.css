@@ -892,6 +892,79 @@ body {
     transition: transform 0.12s ease;
 }
 
+.collaboration-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 8px 20px;
+    background: #fff;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 13px;
+}
+
+#collaboration-participants {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+#collaboration-participants li {
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 3px 8px;
+}
+
+.collaborative-document .tiptap {
+    width: min(794px, calc(100vw - 32px));
+    min-height: 650px;
+    padding: clamp(24px, 7vw, 72px);
+    background: #fff;
+    border: 1px solid #d8dee6;
+    box-shadow: 0 6px 24px rgba(15, 23, 42, 0.12);
+    outline: none;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+}
+
+.collaborative-document .tiptap :is(ul, ol) {
+    padding-inline-start: 1.5em;
+}
+
+.collaborative-document table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.collaborative-document :is(td, th) {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    min-width: 32px;
+    vertical-align: top;
+}
+
+.collaboration-carets__caret {
+    position: relative;
+    margin-inline: -1px;
+    border-inline: 1px solid;
+    pointer-events: none;
+    word-break: normal;
+}
+
+.collaboration-carets__label {
+    position: absolute;
+    z-index: 1;
+    inset: auto auto 100% -1px;
+    padding: 2px 6px;
+    border-radius: 4px 4px 4px 0;
+    color: #fff;
+    font: 600 11px/1.3 system-ui, sans-serif;
+    white-space: nowrap;
+}
+
 /* Аккуратно подгоняем обёртку docx-preview под наш фон и тени листов А4 */
 #docx-container .docx-wrapper {
     background: transparent !important;

@@ -2,6 +2,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const documentId = document.body.dataset.documentId;
     const documentTitle = document.body.dataset.documentTitle || "document.docx";
     const canEdit = document.body.dataset.canEdit === "true";
+    const collaborative = document.body.dataset.collaborative === "true";
 
     const closeBtn = document.getElementById("close-doc-btn");
     const saveBtn = document.getElementById("save-doc-btn");
@@ -32,6 +33,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let hasClosed = false;
     let zoomPercent = 100;
     let toastTimer = null;
+    let sharedSession = null;
+    let legacyDirty = false;
     const HEARTBEAT_INTERVAL_MS = 15000;
 
     function showToast(message, type = "success") {
@@ -45,6 +48,27 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     window.showWorkspaceToast = showToast;
+
+    docxContainer.addEventListener("input", () => { legacyDirty = !collaborative; });
+    document.getElementById("enable-collaboration-btn")?.addEventListener("click", async (event) => {
+        if (legacyDirty) {
+            showToast("Сохраните изменения перед включением совместной работы.", "error");
+            return;
+        }
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const response = await fetch(`/api/documents/${documentId}/collaboration`, { method: "POST" });
+            if (!response.ok) {
+                const data = await response.json();
+                throw new Error(data.detail);
+            }
+            window.location.reload();
+        } catch (error) {
+            showToast(error.message || "Не удалось включить совместную работу.", "error");
+            button.disabled = false;
+        }
+    });
 
     // ===== 1. Отслеживание активности (Heartbeat + выход) =====
 
@@ -63,6 +87,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (hasClosed) return;
         hasClosed = true;
         clearInterval(heartbeatTimer);
+        sharedSession?.destroy();
         navigator.sendBeacon(`/api/documents/${documentId}/close`);
     }
 
@@ -72,8 +97,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (closeBtn) {
         closeBtn.addEventListener("click", async () => {
             if (hasClosed) return;
+            if (collaborative && canEdit && sharedSession?.provider.synced) {
+                try {
+                    await sharedSession.confirmSaved();
+                } catch (error) {
+                    showToast(error.message, "error");
+                    return;
+                }
+            }
             hasClosed = true;
             clearInterval(heartbeatTimer);
+            sharedSession?.destroy();
 
             try {
                 await fetch(`/api/documents/${documentId}/close`, { method: "POST" });
@@ -370,6 +404,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function saveCurrentDocument() {
         if (!canEdit || !saveBtn) return;
+        if (collaborative) {
+            saveBtn.disabled = true;
+            try {
+                if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                await sharedSession.confirmSaved();
+                showToast("Изменения сохранены.");
+            } catch (error) {
+                showToast(error.message, "error");
+            } finally {
+                saveBtn.disabled = false;
+            }
+            return;
+        }
         const payload = collectEditedContent();
         payload.formatted_paragraphs = collectFormattedParagraphs();
         payload.formatted_tables = collectFormattedTables();
@@ -386,6 +433,7 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             if (response.ok) {
+                legacyDirty = false;
                 showToast("Изменения успешно сохранены в файле", "success");
             } else {
                 const data = await response.json().catch(() => null);
@@ -432,6 +480,29 @@ document.addEventListener("DOMContentLoaded", () => {
     saveAsCloseX?.addEventListener("click", closeSaveAsModal);
     saveAsCancelBtn?.addEventListener("click", closeSaveAsModal);
 
+    if (collaborative) {
+        downloadLink?.addEventListener("click", async (event) => {
+            event.preventDefault();
+            try {
+                if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                await sharedSession.confirmSaved();
+                const response = await fetch(downloadLink.href);
+                if (!response.ok) {
+                    const data = await response.json();
+                    throw new Error(data.detail);
+                }
+                const url = URL.createObjectURL(await response.blob());
+                const file = document.createElement("a");
+                file.href = url;
+                file.download = documentTitle;
+                file.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (error) {
+                showToast(error.message, "error");
+            }
+        });
+    }
+
     if (saveAsForm) {
         saveAsForm.addEventListener("submit", async (event) => {
             event.preventDefault();
@@ -442,23 +513,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const inheritRadio = saveAsForm.querySelector('input[name="inherit_access"]:checked');
             const inheritAccess = inheritRadio ? inheritRadio.value === "true" : true;
-            const content = collectEditedContent();
-
             saveAsSubmitBtn.disabled = true;
             try {
+                const payload = { new_title: newTitle, inherit_access: inheritAccess };
+                if (collaborative) {
+                    if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                    await sharedSession.confirmSaved();
+                } else {
+                    const metadata = collectParagraphMetadata();
+                    Object.assign(payload, collectEditedContent(), {
+                        formatted_paragraphs: collectFormattedParagraphs(),
+                        formatted_tables: collectFormattedTables(),
+                        paragraph_alignments: metadata.alignments,
+                        paragraph_styles: metadata.styles,
+                    });
+                }
                 const response = await fetch(`/api/documents/${documentId}/save-as`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        new_title: newTitle,
-                        inherit_access: inheritAccess,
-                        paragraphs: content.paragraphs,
-                        tables: content.tables,
-                        formatted_paragraphs: collectFormattedParagraphs(),
-                        formatted_tables: collectFormattedTables(),
-                        paragraph_alignments: collectParagraphMetadata().alignments,
-                        paragraph_styles: collectParagraphMetadata().styles,
-                    }),
+                    body: JSON.stringify(payload),
                 });
 
                 const data = await response.json().catch(() => null);
@@ -472,8 +545,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     saveAsError.textContent = data?.detail || "Не удалось сохранить копию файла.";
                     saveAsError.classList.remove("hidden");
                 }
-            } catch {
-                saveAsError.textContent = "Ошибка соединения с сервером.";
+            } catch (error) {
+                saveAsError.textContent = error.message || "Ошибка соединения с сервером.";
                 saveAsError.classList.remove("hidden");
             } finally {
                 saveAsSubmitBtn.disabled = false;
@@ -536,6 +609,58 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ===== 8. Рендеринг документа =====
 
+    async function renderCollaborativeDocument() {
+        const connectionStatus = document.getElementById("collaboration-status");
+        const participants = document.getElementById("collaboration-participants");
+        const { userId, userName, userColor, userRole } = document.body.dataset;
+        try {
+            const { bindToolbar, connectEditor } = await import("./collaboration.bundle.js");
+            docxContainer.classList.add("collaborative-document");
+            sharedSession = connectEditor({
+                element: docxContainer,
+                path: "/ws/documents",
+                documentId,
+                user: { id: Number(userId), name: userName, color: userColor, role: userRole },
+                canEdit,
+            });
+            const { editor, provider } = sharedSession;
+            const toolbar = document.getElementById("word-toolbar");
+            if (toolbar) bindToolbar(editor, toolbar);
+            provider.on("sync", (synced) => {
+                if (synced) loadingBox.classList.add("hidden");
+                connectionStatus.textContent = synced ? "Совместная работа" : "Переподключение…";
+            });
+            provider.on("connection-close", (event) => {
+                if (event?.code === 4001) window.location.reload();
+                else if (!hasClosed) {
+                    connectionStatus.textContent = "Соединение прервано. Переподключаемся…";
+                }
+            });
+
+            function renderParticipants() {
+                const users = new Map();
+                for (const { user } of provider.awareness.getStates().values()) {
+                    if (user?.id) users.set(user.id, user);
+                }
+                participants.replaceChildren(...Array.from(users.values(), (user) => {
+                    const item = document.createElement("li");
+                    const label = { owner: "Владелец", editor: "Редактор", viewer: "Зритель" };
+                    item.textContent = `${user.name}${user.id === Number(userId) ? " (вы)" : ""}`;
+                    item.title = label[user.role];
+                    item.setAttribute("aria-label", `${item.textContent}, ${item.title}`);
+                    item.style.borderColor = user.color;
+                    return item;
+                }));
+            }
+            renderParticipants();
+            provider.awareness.on("change", renderParticipants);
+        } catch {
+            loadingBox.classList.add("hidden");
+            errorBox.textContent = "Не удалось открыть совместный редактор.";
+            errorBox.classList.remove("hidden");
+        }
+    }
+
     async function renderDocument() {
         if (typeof window.docx === "undefined") {
             loadingBox.classList.add("hidden");
@@ -586,5 +711,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    renderDocument();
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted && collaborative) window.location.reload();
+    });
+    if (collaborative) renderCollaborativeDocument();
+    else renderDocument();
 });

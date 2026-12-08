@@ -1,10 +1,12 @@
 import io
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.shared import Pt, RGBColor
+from httpx import AsyncClient
 
 from share_doc.core.exceptions import InvalidDocumentError
 from share_doc.services.collaborative_docx import export_docx, import_docx
@@ -55,3 +57,37 @@ def test_word_with_manual_page_break_stays_in_legacy_editor(tmp_path: Path) -> N
     doc.save(source)
     with pytest.raises(InvalidDocumentError):
         import_docx(source)
+
+
+async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
+    client: AsyncClient,
+    user_payload_factory: Callable[..., dict[str, str]],
+    docx_bytes_factory: Callable[..., bytes],
+) -> None:
+    """The owner can opt in, export the shared state and copy with existing access rules."""
+    response = await client.post("/api/auth/register", json=user_payload_factory())
+    assert response.status_code == 201
+    mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    response = await client.post(
+        "/api/documents/upload",
+        files={"file": ("Общий.docx", docx_bytes_factory(paragraphs=["Общий текст"]), mime)},
+    )
+    assert response.status_code == 201
+    document_id = response.json()["id"]
+    path = f"/api/documents/{document_id}"
+
+    assert (await client.post(f"{path}/collaboration")).status_code == 204
+    assert (await client.post(f"{path}/collaboration")).status_code == 204
+    assert (await client.get(f"{path}/content")).status_code == 409
+    page = await client.get(f"/documents/{document_id}")
+    assert 'data-collaborative="true"' in page.text
+
+    exported = await client.get(f"{path}/download")
+    assert exported.status_code == 200
+    assert Document(io.BytesIO(exported.content)).paragraphs[1].text == "Общий текст"
+    copied = await client.post(f"{path}/save-as", json={
+        "new_title": "Копия", "paragraphs": ["Устаревший текст"], "inherit_access": True,
+    })
+    assert copied.status_code == 201
+    copy = await client.get(f"/api/documents/{copied.json()['id']}/download")
+    assert Document(io.BytesIO(copy.content)).paragraphs[1].text == "Общий текст"

@@ -244,6 +244,10 @@ async def collaborative_document(socket: WebSocket, document_id: int) -> None:
                     change = room.update_presence(participant, read_message(message[1:]))
                     if change is not None:
                         await _broadcast(room, document_id, change, sender=participant)
+                case b"\x04" if len(message) == 1:
+                    # The client can export once all preceding writes have committed.
+                    async with participant.send_lock:
+                        await socket.send_bytes(message)
                 case _:
                     raise ValueError("Unknown collaboration message")
     except WebSocketDisconnect as exc:
