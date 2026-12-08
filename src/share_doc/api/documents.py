@@ -277,12 +277,14 @@ async def document_heartbeat(
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
-    """Refresh active editing status while the user has the document open."""
+    """Refresh presence and tell a previously opened reader about collaborative mode."""
     try:
         await mark_document_active(session, current_user, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    collaborative = await collaboration_enabled(session, document_id)
+    headers = {"X-ShareDoc-Collaborative": "true"} if collaborative else None
+    return Response(status_code=status.HTTP_204_NO_CONTENT, headers=headers)
 
 
 @router.post("/{document_id}/close", status_code=status.HTTP_204_NO_CONTENT)

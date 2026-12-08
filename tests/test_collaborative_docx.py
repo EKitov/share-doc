@@ -76,11 +76,19 @@ async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
     document_id = response.json()["id"]
     path = f"/api/documents/{document_id}"
 
+    heartbeat = await client.post(f"{path}/heartbeat")
+    assert heartbeat.status_code == 204
+    assert "X-ShareDoc-Collaborative" not in heartbeat.headers
+
     assert (await client.post(f"{path}/collaboration")).status_code == 204
     assert (await client.post(f"{path}/collaboration")).status_code == 204
     assert (await client.get(f"{path}/content")).status_code == 409
     page = await client.get(f"/documents/{document_id}")
+    assert page.headers["Cache-Control"] == "no-store"
     assert 'data-collaborative="true"' in page.text
+    heartbeat = await client.post(f"{path}/heartbeat")
+    assert heartbeat.status_code == 204
+    assert heartbeat.headers["X-ShareDoc-Collaborative"] == "true"
 
     exported = await client.get(f"{path}/download")
     assert exported.status_code == 200

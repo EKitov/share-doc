@@ -93,6 +93,7 @@ async def reader_page(
     return templates.TemplateResponse(
         request=request,
         name="reader.html",
+        headers={"Cache-Control": "no-store"},
         context={
             "user": user_data,
             "document": document,

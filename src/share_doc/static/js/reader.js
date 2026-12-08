@@ -34,7 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let zoomPercent = 100;
     let toastTimer = null;
     let sharedSession = null;
-    let legacyDirty = false;
+    let legacyChanges = 0;
     const HEARTBEAT_INTERVAL_MS = 15000;
 
     function showToast(message, type = "success") {
@@ -49,9 +49,22 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.showWorkspaceToast = showToast;
 
-    docxContainer.addEventListener("input", () => { legacyDirty = !collaborative; });
+    function openCollaborativeReader() {
+        if (legacyChanges) {
+            document.getElementById("collaboration-notice").classList.remove("hidden");
+        } else {
+            window.location.reload();
+        }
+    }
+
+    docxContainer.addEventListener("input", () => {
+        if (!collaborative) legacyChanges++;
+    });
+    document.getElementById("open-collaboration-btn")?.addEventListener("click", () => {
+        window.location.reload();
+    });
     document.getElementById("enable-collaboration-btn")?.addEventListener("click", async (event) => {
-        if (legacyDirty) {
+        if (legacyChanges) {
             showToast("Сохраните изменения перед включением совместной работы.", "error");
             return;
         }
@@ -63,7 +76,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const data = await response.json();
                 throw new Error(data.detail);
             }
-            window.location.reload();
+            openCollaborativeReader();
         } catch (error) {
             showToast(error.message || "Не удалось включить совместную работу.", "error");
             button.disabled = false;
@@ -75,7 +88,10 @@ document.addEventListener("DOMContentLoaded", () => {
     async function sendHeartbeat() {
         if (hasClosed) return;
         try {
-            await fetch(`/api/documents/${documentId}/heartbeat`, { method: "POST" });
+            const response = await fetch(`/api/documents/${documentId}/heartbeat`, { method: "POST" });
+            if (!collaborative && response.headers.get("X-ShareDoc-Collaborative") === "true") {
+                openCollaborativeReader();
+            }
         } catch {
             // Повторим на следующем интервале
         }
@@ -91,8 +107,9 @@ document.addEventListener("DOMContentLoaded", () => {
         navigator.sendBeacon(`/api/documents/${documentId}/close`);
     }
 
-    window.addEventListener("pagehide", sendCloseBeacon);
-    window.addEventListener("beforeunload", sendCloseBeacon);
+    window.addEventListener("pagehide", (event) => {
+        if (!event.persisted) sendCloseBeacon();
+    });
 
     if (closeBtn) {
         closeBtn.addEventListener("click", async () => {
@@ -403,7 +420,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ===== 5. Сохранение в текущий файл (Владелец + Редактор) =====
 
     async function saveCurrentDocument() {
-        if (!canEdit || !saveBtn) return;
+        if (!canEdit || !saveBtn || saveBtn.disabled) return;
         if (collaborative) {
             saveBtn.disabled = true;
             try {
@@ -417,6 +434,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             return;
         }
+        const changes = legacyChanges;
         const payload = collectEditedContent();
         payload.formatted_paragraphs = collectFormattedParagraphs();
         payload.formatted_tables = collectFormattedTables();
@@ -433,8 +451,10 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             if (response.ok) {
-                legacyDirty = false;
+                legacyChanges -= changes;
                 showToast("Изменения успешно сохранены в файле", "success");
+            } else if (response.status === 409) {
+                openCollaborativeReader();
             } else {
                 const data = await response.json().catch(() => null);
                 showToast(data?.detail || "Не удалось сохранить изменения.", "error");
@@ -662,27 +682,25 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function renderDocument() {
-        if (typeof window.docx === "undefined") {
-            loadingBox.classList.add("hidden");
-            errorBox.textContent =
-                "Не удалось загрузить библиотеку отображения DOCX. Проверьте подключение к интернету.";
-            errorBox.classList.remove("hidden");
-            return;
-        }
-
         try {
             const response = await fetch(`/api/documents/${documentId}/content`);
             if (response.status === 401) {
                 window.location.href = "/login";
                 return;
             }
+            if (response.status === 409) {
+                openCollaborativeReader();
+                return;
+            }
             if (!response.ok) {
                 throw new Error("Не удалось загрузить файл документа с сервера.");
             }
 
-            const blob = await response.blob();
-
-            await window.docx.renderAsync(blob, docxContainer, null, {
+            const [{ renderAsync }, blob] = await Promise.all([
+                import("./docx-preview.bundle.js"),
+                response.blob(),
+            ]);
+            await renderAsync(blob, docxContainer, null, {
                 className: "docx",
                 inWrapper: true,
                 ignoreWidth: false,
@@ -712,7 +730,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted && collaborative) window.location.reload();
+        if (event.persisted) sendHeartbeat();
     });
     if (collaborative) renderCollaborativeDocument();
     else renderDocument();

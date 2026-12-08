@@ -18,7 +18,7 @@ WORKDIR /app
 COPY pyproject.toml alembic.ini ./
 COPY alembic ./alembic
 COPY src ./src
-COPY --from=editor-build /editor/src/share_doc/static/js/collaboration.bundle.js ./src/share_doc/static/js/
+COPY --from=editor-build /editor/src/share_doc/static/js/*.bundle.js ./src/share_doc/static/js/
 
 # Устанавливаем пакет и зависимости
 RUN pip install --upgrade pip && \
