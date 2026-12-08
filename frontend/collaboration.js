@@ -1,6 +1,9 @@
 import { Editor } from '@tiptap/core';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
+import { TableKit } from '@tiptap/extension-table';
+import TextAlign from '@tiptap/extension-text-align';
+import { Color, FontFamily, FontSize, TextStyle } from '@tiptap/extension-text-style';
 import StarterKit from '@tiptap/starter-kit';
 import { WebsocketProvider } from 'y-websocket';
 import { Doc } from 'yjs';
@@ -20,7 +23,21 @@ export function connectEditor({ element, path, documentId, user, canEdit }) {
         element,
         editable: false,
         extensions: [
-            StarterKit.configure({ undoRedo: false }),
+            StarterKit.configure({
+                blockquote: false,
+                code: false,
+                codeBlock: false,
+                heading: { levels: [1, 2, 3] },
+                horizontalRule: false,
+                link: { openOnClick: false },
+                undoRedo: false,
+            }),
+            TextStyle,
+            Color,
+            FontFamily,
+            FontSize,
+            TextAlign.configure({ types: ['paragraph', 'heading'] }),
+            TableKit,
             Collaboration.configure({ document: sharedDocument }),
             CollaborationCaret.configure({ provider, user }),
         ],

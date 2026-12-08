@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document as DocxDocument
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
+from docx.shared import Pt, RGBColor
 from docx.table import Table
 from docx.text.paragraph import Paragraph
-from docx.shared import Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from share_doc.core.exceptions import InvalidDocumentError
 from share_doc.schemas.document import DocumentBlockSchema
@@ -418,8 +418,8 @@ def apply_text_changes_to_docx(
     if formatted_tables:
         for table_obj, formatted_rows in zip(doc.tables, formatted_tables, strict=False):
             for row_obj, formatted_cells in zip(table_obj.rows, formatted_rows, strict=False):
-                unique_cells: list[Any] = []
-                seen_tcs: set[object] = set()
+                unique_cells = []
+                seen_tcs = set()
                 for cell in row_obj.cells:
                     if cell._tc not in seen_tcs:
                         seen_tcs.add(cell._tc)
