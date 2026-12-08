@@ -1,0 +1,19 @@
+{
+  "name": "share-doc-editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild frontend/collaboration.js --bundle --format=esm --minify --outfile=src/share_doc/static/js/collaboration.bundle.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-collaboration-caret": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -11,4 +11,6 @@ __pycache__/
 .pytest_cache/
 .coverage
 documents/
+node_modules/
+src/share_doc/static/js/collaboration.bundle.js
 .env
