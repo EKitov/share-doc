@@ -102,14 +102,26 @@ async def test_websocket_merges_and_persists_edits(
             assert left.receive_bytes() == b"\x04"
 
             alice_awareness = Awareness(alice)
-            alice_awareness.set_local_state({"user": {"name": "Someone else"}})
+            alice_awareness.set_local_state({
+                "user": {"name": "Someone else"},
+                "pointer": {"x": 0.25, "y": 0.75, "extra": "ignored"},
+            })
             left.send_bytes(create_awareness_message(
                 alice_awareness.encode_awareness_update([alice.client_id])
             ))
             bob_awareness = Awareness(bob)
             bob_awareness.apply_awareness_update(read_message(right.receive_bytes()[1:]), None)
             assert bob_awareness.states[alice.client_id]["user"]["name"] == "owner"
+            assert bob_awareness.states[alice.client_id]["pointer"] == {"x": 0.25, "y": 0.75}
             read_only.receive_bytes()  # server-verified presence of the owner
+
+            alice_awareness.set_local_state_field("pointer", {"x": 1.1, "y": 0.5})
+            left.send_bytes(create_awareness_message(
+                alice_awareness.encode_awareness_update([alice.client_id])
+            ))
+            bob_awareness.apply_awareness_update(read_message(right.receive_bytes()[1:]), None)
+            assert "pointer" not in bob_awareness.states[alice.client_id]
+            read_only.receive_bytes()
 
             before_viewer = viewer.get_state()
             viewer["body"] += "лишняя запись"

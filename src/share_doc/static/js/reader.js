@@ -638,12 +638,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             });
 
+            let participantList = "";
             function renderParticipants() {
                 const users = new Map();
                 for (const { user } of provider.awareness.getStates().values()) {
                     if (user?.id) users.set(user.id, user);
                 }
-                participants.replaceChildren(...Array.from(users.values(), (user) => {
+                const members = Array.from(users.values());
+                const nextList = JSON.stringify(members);
+                if (nextList === participantList) return;
+                participantList = nextList;
+                participants.replaceChildren(...members.map((user) => {
                     const item = document.createElement("li");
                     const label = { owner: "Владелец", editor: "Редактор", viewer: "Зритель" };
                     item.textContent = `${user.name}${user.id === Number(userId) ? " (вы)" : ""}`;
