@@ -19,7 +19,7 @@ class ReadOnlyWebSocket extends WebSocket {
     }
 }
 
-function bindRemotePointers(element, provider, canEdit) {
+function bindRemotePointers(element, provider) {
     const { awareness } = provider;
     const layer = document.createElement('div');
     layer.className = 'collaboration-pointers';
@@ -79,18 +79,14 @@ function bindRemotePointers(element, provider, canEdit) {
     }
 
     awareness.on('change', renderPointers);
-    if (canEdit) {
-        element.addEventListener('pointermove', movePointer);
-        element.addEventListener('pointerleave', clearPointer);
-        window.addEventListener('blur', clearPointer);
-        provider.on('connection-close', clearPointer);
-    }
+    element.addEventListener('pointermove', movePointer);
+    element.addEventListener('pointerleave', clearPointer);
+    provider.on('connection-close', clearPointer);
 
     return () => {
         clearPointer();
         element.removeEventListener('pointermove', movePointer);
         element.removeEventListener('pointerleave', clearPointer);
-        window.removeEventListener('blur', clearPointer);
         provider.off('connection-close', clearPointer);
         awareness.off('change', renderPointers);
         layer.remove();
@@ -150,7 +146,7 @@ export function connectEditor({ element, path, documentId, user, canEdit }) {
     };
     provider.on('sync', updateEditable);
     provider.on('connection-close', rejectConfirmations);
-    const removePointers = bindRemotePointers(element, provider, canEdit);
+    const removePointers = bindRemotePointers(element, provider);
     provider.connect();
 
     return {

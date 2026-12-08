@@ -81,19 +81,19 @@ class DocumentRoom:
             normalized: dict[str, Any] | None = None
             if state is not None:
                 normalized = {"user": participant.profile}
-                if participant.role in {"owner", "editor"}:
-                    if isinstance(state.get("cursor"), dict):
-                        normalized["cursor"] = state["cursor"]
-                    pointer = state.get("pointer")
-                    if isinstance(pointer, dict):
-                        x, y = pointer.get("x"), pointer.get("y")
-                        if all(
-                            isinstance(value, (int, float))
-                            and not isinstance(value, bool)
-                            and 0 <= value <= 1
-                            for value in (x, y)
-                        ):
-                            normalized["pointer"] = {"x": x, "y": y}
+                cursor = state.get("cursor")
+                if participant.role in {"owner", "editor"} and isinstance(cursor, dict):
+                    normalized["cursor"] = cursor
+                pointer = state.get("pointer")
+                if isinstance(pointer, dict):
+                    x, y = pointer.get("x"), pointer.get("y")
+                    if all(
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and 0 <= value <= 1
+                        for value in (x, y)
+                    ):
+                        normalized["pointer"] = {"x": x, "y": y}
             encoder = Encoder()
             encoder.write_var_uint(1)
             encoder.write_var_uint(client_id)

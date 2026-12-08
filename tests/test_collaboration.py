@@ -123,6 +123,18 @@ async def test_websocket_merges_and_persists_edits(
             assert "pointer" not in bob_awareness.states[alice.client_id]
             read_only.receive_bytes()
 
+            viewer_awareness = Awareness(viewer)
+            viewer_awareness.set_local_state({
+                "pointer": {"x": 0.5, "y": 0.75},
+                "cursor": {"anchor": 1},
+            })
+            read_only.send_bytes(create_awareness_message(
+                viewer_awareness.encode_awareness_update([viewer.client_id])
+            ))
+            bob_awareness.apply_awareness_update(read_message(right.receive_bytes()[1:]), None)
+            assert bob_awareness.states[viewer.client_id]["pointer"] == {"x": 0.5, "y": 0.75}
+            assert "cursor" not in bob_awareness.states[viewer.client_id]
+
             before_viewer = viewer.get_state()
             viewer["body"] += "лишняя запись"
             read_only.send_bytes(create_update_message(viewer.get_update(before_viewer)))
