@@ -13,6 +13,8 @@ export function connectEditor({ element, path, documentId, user, canEdit }) {
     const provider = new WebsocketProvider(url.href, String(documentId), sharedDocument, {
         connect: false,
         disableBc: true,
+        params: { client: String(sharedDocument.clientID) },
+        resyncInterval: 15000,
     });
     const editor = new Editor({
         element,

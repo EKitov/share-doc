@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from share_doc.api.deps import get_current_user, get_optional_current_user
 from share_doc.core.exceptions import (
     AccessAlreadyExistsError,
+    DocumentConflictError,
     DocumentNotFoundError,
     DocumentPermissionError,
     FileTooLargeError,
@@ -340,6 +341,8 @@ async def save_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except DocumentPermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except DocumentConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except InvalidDocumentError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

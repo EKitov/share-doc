@@ -25,6 +25,10 @@ class DocumentPermissionError(ShareDocError):
     """Raised when a user lacks required permissions for a document operation."""
 
 
+class DocumentConflictError(ShareDocError):
+    """Raised when a stale editor tries to replace collaborative changes."""
+
+
 class InvalidDocumentError(ShareDocError):
     """Raised when an uploaded file fails format, size, or integrity validation."""
 

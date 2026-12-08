@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from share_doc.api.auth import router as auth_router
+from share_doc.api.collaboration import router as collaboration_router
 from share_doc.api.documents import router as documents_router
 from share_doc.api.notifications import router as notifications_router
 from share_doc.api.pages import router as pages_router
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
 
     application.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     application.include_router(auth_router)
+    application.include_router(collaboration_router)
     application.include_router(documents_router)
     application.include_router(notifications_router)
     application.include_router(pages_router)

@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from share_doc.core.config import settings
 from share_doc.core.exceptions import (
     AccessAlreadyExistsError,
+    DocumentConflictError,
     DocumentNotFoundError,
     DocumentPermissionError,
     FileTooLargeError,
@@ -745,6 +746,12 @@ async def save_document_changes(
         raise DocumentPermissionError(
             "Редактировать и сохранять файл могут только владелец и редактор."
         )
+
+    state = await session.scalar(
+        select(Document.collaboration_state).where(Document.id == document_id).with_for_update()
+    )
+    if state is not None:
+        raise DocumentConflictError("Документ открыт в совместном режиме. Обновите страницу.")
 
     disk_path = resolve_disk_path(document.file_path)
     apply_text_changes_to_docx(
