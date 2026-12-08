@@ -729,21 +729,27 @@ async def collaboration_enabled(session: AsyncSession, document_id: int) -> bool
     ))
 
 
-async def start_document_collaboration(session: AsyncSession, user: User, document_id: int) -> None:
-    """Enable collaborative editing once, using the latest saved Word file."""
-    document, _ = await _require_document_owner(session, user, document_id)
+async def prepare_shared_document(session: AsyncSession, document: Document) -> bool:
+    """Initialize a shared document from its latest saved DOCX if the format is supported."""
+    if await collaboration_enabled(session, document.id):
+        return True
+    if len(document.access_entries) < 2:
+        return False
     row = (await session.execute(
-        select(Document.file_path, Document.collaboration_state)
-        .where(Document.id == document_id)
+        select(Document.file_path, Document.collaboration_state.is_not(None).label("initialized"))
+        .where(Document.id == document.id)
         .with_for_update()
     )).one_or_none()
     if row is None:
         raise DocumentNotFoundError("Документ не найден.")
-    if row.collaboration_state is None:
-        document.collaboration_state = await asyncio.to_thread(
-            import_docx, resolve_disk_path(row.file_path)
-        )
-    await session.commit()
+    if not row.initialized:
+        try:
+            document.collaboration_state = await asyncio.to_thread(
+                import_docx, resolve_disk_path(row.file_path)
+            )
+        except InvalidDocumentError:
+            return False
+    return True
 
 
 async def read_collaboration_snapshot(session: AsyncSession, document_id: int) -> bytes | None:

@@ -9,6 +9,7 @@ from docx.shared import Pt, RGBColor
 from httpx import AsyncClient
 
 from share_doc.core.exceptions import InvalidDocumentError
+from share_doc.core.security import create_access_token
 from share_doc.services.collaborative_docx import export_docx, import_docx
 
 
@@ -64,9 +65,10 @@ async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
     user_payload_factory: Callable[..., dict[str, str]],
     docx_bytes_factory: Callable[..., bytes],
 ) -> None:
-    """The owner can opt in, export the shared state and copy with existing access rules."""
+    """An invitee opens the live editor directly and the owner can export its state."""
     response = await client.post("/api/auth/register", json=user_payload_factory())
     assert response.status_code == 201
+    owner_id = response.json()["user"]["id"]
     mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     response = await client.post(
         "/api/documents/upload",
@@ -80,22 +82,38 @@ async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
     assert heartbeat.status_code == 204
     assert "X-ShareDoc-Collaborative" not in heartbeat.headers
 
-    assert (await client.post(f"{path}/collaboration")).status_code == 204
-    assert (await client.post(f"{path}/collaboration")).status_code == 204
-    assert (await client.get(f"{path}/content")).status_code == 409
-    page = await client.get(f"/documents/{document_id}")
-    assert page.headers["Cache-Control"] == "no-store"
-    assert 'data-collaborative="true"' in page.text
-    heartbeat = await client.post(f"{path}/heartbeat")
+    owner_headers = {"Authorization": f"Bearer {create_access_token(owner_id)}"}
+    for role in ("editor", "viewer"):
+        account = user_payload_factory()
+        registration = await client.post("/api/auth/register", json=account)
+        assert registration.status_code == 201
+        client.cookies.clear()
+        grant = await client.post(
+            f"{path}/access", json={"identifier": account["username"], "role": role},
+            headers=owner_headers,
+        )
+        assert grant.status_code == 200
+        user_id = registration.json()["user"]["id"]
+        headers = {"Authorization": f"Bearer {create_access_token(user_id)}"}
+        page = await client.get(f"/documents/{document_id}", headers=headers)
+        assert page.status_code == 200
+        assert page.headers["Cache-Control"] == "no-store"
+        assert 'data-collaborative="true"' in page.text
+        assert f'data-can-edit="{str(role == "editor").lower()}"' in page.text
+        assert (await client.get(f"{path}/content", headers=headers)).status_code == 409
+
+    heartbeat = await client.post(f"{path}/heartbeat", headers=owner_headers)
     assert heartbeat.status_code == 204
     assert heartbeat.headers["X-ShareDoc-Collaborative"] == "true"
 
-    exported = await client.get(f"{path}/download")
+    exported = await client.get(f"{path}/download", headers=owner_headers)
     assert exported.status_code == 200
     assert Document(io.BytesIO(exported.content)).paragraphs[1].text == "Общий текст"
-    copied = await client.post(f"{path}/save-as", json={
-        "new_title": "Копия", "paragraphs": ["Устаревший текст"], "inherit_access": True,
-    })
+    copied = await client.post(
+        f"{path}/save-as", headers=owner_headers, json={
+            "new_title": "Копия", "paragraphs": ["Устаревший текст"], "inherit_access": True,
+        },
+    )
     assert copied.status_code == 201
-    copy = await client.get(f"/api/documents/{copied.json()['id']}/download")
+    copy = await client.get(f"/api/documents/{copied.json()['id']}/download", headers=owner_headers)
     assert Document(io.BytesIO(copy.content)).paragraphs[1].text == "Общий текст"

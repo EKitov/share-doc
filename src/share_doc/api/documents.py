@@ -47,7 +47,6 @@ from share_doc.services.document import (
     save_document_as,
     save_document_changes,
     search_users_for_access,
-    start_document_collaboration,
     transfer_document_ownership,
     update_collaborator_role,
     upload_docx_document,
@@ -354,24 +353,6 @@ async def download_document(
         media_type=DOCX_MEDIA_TYPE,
         filename=document.title,
     )
-
-
-@router.post("/{document_id}/collaboration", status_code=status.HTTP_204_NO_CONTENT)
-async def enable_collaboration(
-    document_id: int,
-    current_user: User = Depends(get_current_user),
-    session: AsyncSession = Depends(get_db_session),
-) -> Response:
-    """Let the owner activate the collaborative editor for a supported Word file."""
-    try:
-        await start_document_collaboration(session, current_user, document_id)
-    except DocumentNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except DocumentPermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-    except InvalidDocumentError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.put("/{document_id}/save", response_model=DocumentItemSchema)

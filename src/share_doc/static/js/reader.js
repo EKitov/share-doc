@@ -63,25 +63,6 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("open-collaboration-btn")?.addEventListener("click", () => {
         window.location.reload();
     });
-    document.getElementById("enable-collaboration-btn")?.addEventListener("click", async (event) => {
-        if (legacyChanges) {
-            showToast("Сохраните изменения перед включением совместной работы.", "error");
-            return;
-        }
-        const button = event.currentTarget;
-        button.disabled = true;
-        try {
-            const response = await fetch(`/api/documents/${documentId}/collaboration`, { method: "POST" });
-            if (!response.ok) {
-                const data = await response.json();
-                throw new Error(data.detail);
-            }
-            openCollaborativeReader();
-        } catch (error) {
-            showToast(error.message || "Не удалось включить совместную работу.", "error");
-            button.disabled = false;
-        }
-    });
 
     // ===== 1. Отслеживание активности (Heartbeat + выход) =====
 
