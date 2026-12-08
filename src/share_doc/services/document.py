@@ -1,5 +1,6 @@
 """Business logic for documents, workspace sections, search, and access control."""
 
+import asyncio
 import logging
 import re
 import shutil
@@ -14,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from share_doc.core.config import settings
 from share_doc.core.exceptions import (
     AccessAlreadyExistsError,
+    DocumentConflictError,
     DocumentNotFoundError,
     DocumentPermissionError,
     FileTooLargeError,
@@ -40,6 +42,7 @@ from share_doc.schemas.document import (
     SharedOwnerSectionSchema,
     UserSearchItemSchema,
 )
+from share_doc.services.collaborative_docx import export_docx, import_docx
 from share_doc.services.docx_parser import apply_text_changes_to_docx, validate_docx_bytes
 from share_doc.services.notification import create_access_notification
 
@@ -719,6 +722,43 @@ async def require_document_owner(
     return await _require_document_owner(session, user, document_id)
 
 
+async def collaboration_enabled(session: AsyncSession, document_id: int) -> bool:
+    """Check whether a shared snapshot exists without loading the snapshot."""
+    return bool(await session.scalar(
+        select(Document.collaboration_state.is_not(None)).where(Document.id == document_id)
+    ))
+
+
+async def prepare_shared_document(session: AsyncSession, document: Document) -> bool:
+    """Initialize a shared document from its latest saved DOCX if the format is supported."""
+    if await collaboration_enabled(session, document.id):
+        return True
+    if len(document.access_entries) < 2:
+        return False
+    row = (await session.execute(
+        select(Document.file_path, Document.collaboration_state.is_not(None).label("initialized"))
+        .where(Document.id == document.id)
+        .with_for_update()
+    )).one_or_none()
+    if row is None:
+        raise DocumentNotFoundError("Документ не найден.")
+    if not row.initialized:
+        try:
+            document.collaboration_state = await asyncio.to_thread(
+                import_docx, resolve_disk_path(row.file_path)
+            )
+        except InvalidDocumentError:
+            return False
+    return True
+
+
+async def read_collaboration_snapshot(session: AsyncSession, document_id: int) -> bytes | None:
+    """Read the most recent committed snapshot of a document."""
+    return await session.scalar(
+        select(Document.collaboration_state).where(Document.id == document_id)
+    )
+
+
 async def save_document_changes(
     session: AsyncSession,
     user: User,
@@ -746,12 +786,22 @@ async def save_document_changes(
             "Редактировать и сохранять файл могут только владелец и редактор."
         )
 
+    state = await session.scalar(
+        select(Document.collaboration_state).where(Document.id == document_id).with_for_update()
+    )
+    if state is not None:
+        raise DocumentConflictError("Документ открыт в совместном режиме. Обновите страницу.")
+
     disk_path = resolve_disk_path(document.file_path)
     apply_text_changes_to_docx(
         source_path=disk_path,
         target_path=disk_path,
         paragraphs=payload.paragraphs,
         tables=payload.tables,
+        formatted_paragraphs=payload.formatted_paragraphs,
+        formatted_tables=payload.formatted_tables,
+        paragraph_alignments=payload.paragraph_alignments,
+        paragraph_styles=payload.paragraph_styles,
     )
 
     now = datetime.now(timezone.utc)
@@ -793,12 +843,34 @@ async def save_document_as(
     user_dir.mkdir(parents=True, exist_ok=True)
     new_disk_path = _resolve_unique_path(user_dir, safe_filename)
 
-    apply_text_changes_to_docx(
-        source_path=source_disk_path,
-        target_path=new_disk_path,
-        paragraphs=payload.paragraphs,
-        tables=payload.tables,
-    )
+    state = await read_collaboration_snapshot(session, document_id)
+    if state is None:
+        apply_text_changes_to_docx(
+            source_path=source_disk_path,
+            target_path=new_disk_path,
+            paragraphs=payload.paragraphs,
+            tables=payload.tables,
+            formatted_paragraphs=payload.formatted_paragraphs,
+            formatted_tables=payload.formatted_tables,
+            paragraph_alignments=payload.paragraph_alignments,
+            paragraph_styles=payload.paragraph_styles,
+        )
+    else:
+        contents = await asyncio.to_thread(export_docx, source_disk_path, state)
+        while True:
+            try:
+                new_file = new_disk_path.open("xb")
+                break
+            except FileExistsError:
+                new_disk_path = _resolve_unique_path(user_dir, safe_filename)
+            except OSError as exc:
+                raise InvalidDocumentError("Не удалось создать копию документа.") from exc
+        try:
+            with new_file:
+                new_file.write(contents)
+        except OSError as exc:
+            new_disk_path.unlink(missing_ok=True)
+            raise InvalidDocumentError("Не удалось записать копию документа.") from exc
 
     owner_role = await _get_role_by_name(session, RoleName.OWNER.value)
 

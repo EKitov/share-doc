@@ -2,9 +2,10 @@
 
 import re
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, TypeAdapter, ValidationError, field_validator
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,31}$")
+_email_adapter: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
 
 
 class RegisterRequest(BaseModel):
@@ -17,41 +18,58 @@ class RegisterRequest(BaseModel):
         password: Raw password (6 to 72 characters).
     """
 
-    username: str = Field(..., min_length=3, max_length=32)
-    email: EmailStr
-    full_name: str = Field(..., min_length=2, max_length=255)
-    password: str = Field(..., min_length=6, max_length=72)
+    username: str
+    email: str
+    full_name: str
+    password: str
 
     @field_validator("username")
     @classmethod
     def validate_latin_username(cls, value: str) -> str:
-        """Ensure the username consists only of Latin letters, digits, or underscores.
-
-        Args:
-            value: Candidate username string.
-
-        Returns:
-            Trimmed valid username.
-
-        Raises:
-            ValueError: If the username contains non-Latin characters or invalid format.
-        """
+        """Ensure the username is 3-32 chars and uses only Latin letters, digits, or '_'."""
         cleaned = value.strip()
+        if len(cleaned) < 3 or len(cleaned) > 32:
+            raise ValueError("Никнейм должен содержать от 3 до 32 символов.")
         if not USERNAME_PATTERN.match(cleaned):
             raise ValueError(
                 "Никнейм должен начинаться с латинской буквы и содержать только "
-                "латинские буквы, цифры или '_' (от 3 до 32 символов)."
+                "латинские буквы, цифры или '_'."
             )
         return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_format(cls, value: str) -> str:
+        """Validate email address and return a Russian error message if invalid."""
+        cleaned = value.strip()
+        try:
+            valid_email = _email_adapter.validate_python(cleaned)
+            return str(valid_email)
+        except ValidationError as exc:
+            raise ValueError(
+                "Введите корректный адрес электронной почты (например, user@example.com)."
+            ) from exc
 
     @field_validator("full_name")
     @classmethod
     def validate_full_name(cls, value: str) -> str:
-        """Strip extra whitespace from full_name."""
+        """Ensure full_name is between 2 and 255 characters."""
         cleaned = value.strip()
         if len(cleaned) < 2:
-            raise ValueError("Введите корректное ФИО (минимум 2 символа).")
+            raise ValueError("Поле «ФИО» должно содержать минимум 2 символа.")
+        if len(cleaned) > 255:
+            raise ValueError("Поле «ФИО» не должно превышать 255 символов.")
         return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_length(cls, value: str) -> str:
+        """Ensure password is between 6 and 72 characters."""
+        if len(value) < 6:
+            raise ValueError("Пароль должен содержать минимум 6 символов.")
+        if len(value) > 72:
+            raise ValueError("Пароль не должен превышать 72 символа.")
+        return value
 
 
 class LoginRequest(BaseModel):
@@ -62,21 +80,29 @@ class LoginRequest(BaseModel):
         password: User password.
     """
 
-    identifier: str = Field(..., min_length=1, max_length=255)
-    password: str = Field(..., min_length=1, max_length=72)
+    identifier: str
+    password: str
+
+    @field_validator("identifier")
+    @classmethod
+    def validate_identifier(cls, value: str) -> str:
+        """Ensure login identifier is not empty."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Введите логин или электронную почту.")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_login_password(cls, value: str) -> str:
+        """Ensure login password is not empty."""
+        if not value:
+            raise ValueError("Введите пароль.")
+        return value
 
 
 class UserResponse(BaseModel):
-    """Public representation of a user returned by the API.
-
-    Attributes:
-        id: User primary key.
-        username: User's login name.
-        email: User's email address.
-        full_name: User's display name.
-        avatar_letter: Uppercase first letter of the username.
-        avatar_color: Hex color assigned to the user's avatar letter.
-    """
+    """Public representation of a user returned by the API."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -89,12 +115,7 @@ class UserResponse(BaseModel):
 
 
 class AuthMessageResponse(BaseModel):
-    """Generic response with status message and user info.
-
-    Attributes:
-        message: Human-readable status text.
-        user: Authenticated user details, if applicable.
-    """
+    """Generic response with status message and user info."""
 
     message: str
     user: UserResponse | None = None

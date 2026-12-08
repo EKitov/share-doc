@@ -1,3 +1,11 @@
+FROM node:22-alpine AS editor-build
+
+WORKDIR /editor
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY frontend ./frontend
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -10,6 +18,7 @@ WORKDIR /app
 COPY pyproject.toml alembic.ini ./
 COPY alembic ./alembic
 COPY src ./src
+COPY --from=editor-build /editor/src/share_doc/static/js/*.bundle.js ./src/share_doc/static/js/
 
 # Устанавливаем пакет и зависимости
 RUN pip install --upgrade pip && \

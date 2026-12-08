@@ -2,6 +2,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const documentId = document.body.dataset.documentId;
     const documentTitle = document.body.dataset.documentTitle || "document.docx";
     const canEdit = document.body.dataset.canEdit === "true";
+    const collaborative = document.body.dataset.collaborative === "true";
 
     const closeBtn = document.getElementById("close-doc-btn");
     const saveBtn = document.getElementById("save-doc-btn");
@@ -32,6 +33,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let hasClosed = false;
     let zoomPercent = 100;
     let toastTimer = null;
+    let sharedSession = null;
+    let legacyChanges = 0;
     const HEARTBEAT_INTERVAL_MS = 15000;
 
     function showToast(message, type = "success") {
@@ -46,12 +49,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
     window.showWorkspaceToast = showToast;
 
+    function openCollaborativeReader() {
+        if (legacyChanges) {
+            document.getElementById("collaboration-notice").classList.remove("hidden");
+        } else {
+            window.location.reload();
+        }
+    }
+
+    docxContainer.addEventListener("input", () => {
+        if (!collaborative) legacyChanges++;
+    });
+    document.getElementById("open-collaboration-btn")?.addEventListener("click", () => {
+        window.location.reload();
+    });
+
     // ===== 1. Отслеживание активности (Heartbeat + выход) =====
 
     async function sendHeartbeat() {
         if (hasClosed) return;
         try {
-            await fetch(`/api/documents/${documentId}/heartbeat`, { method: "POST" });
+            const response = await fetch(`/api/documents/${documentId}/heartbeat`, { method: "POST" });
+            if (!collaborative && response.headers.get("X-ShareDoc-Collaborative") === "true") {
+                openCollaborativeReader();
+            }
         } catch {
             // Повторим на следующем интервале
         }
@@ -63,17 +84,28 @@ document.addEventListener("DOMContentLoaded", () => {
         if (hasClosed) return;
         hasClosed = true;
         clearInterval(heartbeatTimer);
+        sharedSession?.destroy();
         navigator.sendBeacon(`/api/documents/${documentId}/close`);
     }
 
-    window.addEventListener("pagehide", sendCloseBeacon);
-    window.addEventListener("beforeunload", sendCloseBeacon);
+    window.addEventListener("pagehide", (event) => {
+        if (!event.persisted) sendCloseBeacon();
+    });
 
     if (closeBtn) {
         closeBtn.addEventListener("click", async () => {
             if (hasClosed) return;
+            if (collaborative && canEdit && sharedSession?.provider.synced) {
+                try {
+                    await sharedSession.confirmSaved();
+                } catch (error) {
+                    showToast(error.message, "error");
+                    return;
+                }
+            }
             hasClosed = true;
             clearInterval(heartbeatTimer);
+            sharedSession?.destroy();
 
             try {
                 await fetch(`/api/documents/${documentId}/close`, { method: "POST" });
@@ -154,6 +186,10 @@ document.addEventListener("DOMContentLoaded", () => {
                         }
                     });
                     tables.push(rows);
+                } else if (tag === "ul" || tag === "ol") {
+                    child.querySelectorAll(":scope > li").forEach((item) => {
+                        paragraphs.push(extractParagraphText(item));
+                    });
                 } else if (tag === "p" || tag === "div" || /^h[1-6]$/.test(tag)) {
                     paragraphs.push(extractParagraphText(child));
                 }
@@ -161,6 +197,188 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         return { paragraphs, tables };
+    }
+
+    function cssColorToHex(value) {
+        if (!value || value === "transparent" || value === "rgba(0, 0, 0, 0)") return null;
+        const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+        if (!match) return null;
+        return "#" + match.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, "0")).join("");
+    }
+
+    function collectFormattedParagraphs() {
+        const result = [];
+        const articles = docxContainer.querySelectorAll("section.docx > article");
+        const collectRuns = (block) => {
+            const runs = [];
+            const walk = (node) => {
+                if (node.nodeType === Node.TEXT_NODE) {
+                    if (!node.nodeValue) return;
+                    const parent = node.parentElement || block;
+                    const style = window.getComputedStyle(parent);
+                    const sizePx = Number.parseFloat(style.fontSize);
+                    const run = {
+                        text: node.nodeValue,
+                        href: parent.closest("a")?.getAttribute("href") || null,
+                        bold: Number.parseInt(style.fontWeight, 10) >= 600 || style.fontWeight === "bold",
+                        italic: style.fontStyle === "italic",
+                        underline: style.textDecorationLine.includes("underline"),
+                        strike: style.textDecorationLine.includes("line-through"),
+                        color: cssColorToHex(style.color),
+                        highlight: cssColorToHex(style.backgroundColor),
+                        font: style.fontFamily.split(",")[0].replace(/[\"']/g, "").trim() || null,
+                        size: Number.isFinite(sizePx) ? Math.round(sizePx * 0.75 * 10) / 10 : null,
+                    };
+                    const previous = runs[runs.length - 1];
+                    if (previous && Object.keys(run).every((key) => key === "text" || previous[key] === run[key])) {
+                        previous.text += run.text;
+                    } else {
+                        runs.push(run);
+                    }
+                    return;
+                }
+                if (node.nodeType !== Node.ELEMENT_NODE) return;
+                if (["SCRIPT", "STYLE"].includes(node.tagName)) return;
+                Array.from(node.childNodes).forEach(walk);
+            };
+            walk(block);
+            return runs;
+        };
+        articles.forEach((article) => {
+            Array.from(article.children).forEach((block) => {
+                const tag = block.tagName.toLowerCase();
+                if (tag === "table") return;
+                if (tag === "ul" || tag === "ol") {
+                    block.querySelectorAll(":scope > li").forEach((item) => result.push(collectRuns(item)));
+                } else {
+                    result.push(collectRuns(block));
+                }
+            });
+        });
+        return result;
+    }
+
+    function collectParagraphMetadata() {
+        const alignments = [];
+        const styles = [];
+        docxContainer.querySelectorAll("section.docx > article").forEach((article) => {
+            Array.from(article.children).forEach((block) => {
+                const tag = block.tagName.toLowerCase();
+                if (tag === "table") return;
+                if (tag === "ul" || tag === "ol") {
+                    block.querySelectorAll(":scope > li").forEach((item) => {
+                        const align = window.getComputedStyle(item).textAlign;
+                        alignments.push(["left", "center", "right", "justify"].includes(align) ? align : "left");
+                        styles.push(tag === "ul" ? "li-ul" : "li-ol");
+                    });
+                    return;
+                }
+                const align = window.getComputedStyle(block).textAlign;
+                alignments.push(["left", "center", "right", "justify"].includes(align) ? align : "left");
+                styles.push(["h1", "h2", "h3"].includes(tag) ? tag : "p");
+            });
+        });
+        return { alignments, styles };
+    }
+
+    function collectFormattedTables() {
+        const result = [];
+        docxContainer.querySelectorAll("section.docx > article table").forEach((table) => {
+            const rows = [];
+            table.querySelectorAll("tr").forEach((tr) => {
+                const cells = [];
+                tr.querySelectorAll("td, th").forEach((cell) => {
+                    const runs = [];
+                    const walk = (node) => {
+                        if (node.nodeType === Node.TEXT_NODE) {
+                            if (!node.nodeValue) return;
+                            const parent = node.parentElement || cell;
+                            const style = window.getComputedStyle(parent);
+                            const sizePx = Number.parseFloat(style.fontSize);
+                            runs.push({
+                                text: node.nodeValue,
+                                href: parent.closest("a")?.getAttribute("href") || null,
+                                bold: Number.parseInt(style.fontWeight, 10) >= 600 || style.fontWeight === "bold",
+                                italic: style.fontStyle === "italic",
+                                underline: style.textDecorationLine.includes("underline"),
+                                strike: style.textDecorationLine.includes("line-through"),
+                                color: cssColorToHex(style.color),
+                                highlight: cssColorToHex(style.backgroundColor),
+                                font: style.fontFamily.split(",")[0].replace(/[\"']/g, "").trim() || null,
+                                size: Number.isFinite(sizePx) ? Math.round(sizePx * 0.75 * 10) / 10 : null,
+                            });
+                            return;
+                        }
+                        if (node.nodeType === Node.ELEMENT_NODE) Array.from(node.childNodes).forEach(walk);
+                    };
+                    walk(cell);
+                    cells.push(runs);
+                });
+                if (cells.length) rows.push(cells);
+            });
+            result.push(rows);
+        });
+        return result;
+    }
+
+    function setupFormattingToolbar() {
+        const toolbar = document.getElementById("word-toolbar");
+        if (!toolbar || !canEdit) return;
+        let savedRange = null;
+        const rememberSelection = () => {
+            const selection = window.getSelection();
+            if (selection && selection.rangeCount && docxContainer.contains(selection.anchorNode)) {
+                savedRange = selection.getRangeAt(0).cloneRange();
+            }
+        };
+        const restoreSelection = () => {
+            if (!savedRange) return;
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(savedRange);
+        };
+        document.addEventListener("selectionchange", rememberSelection);
+        toolbar.addEventListener("mousedown", (event) => {
+            if (event.target.closest("button")) event.preventDefault();
+        });
+        toolbar.querySelectorAll("[data-command]").forEach((button) => {
+            button.addEventListener("click", () => {
+                restoreSelection();
+                document.execCommand(button.dataset.command, false, null);
+                rememberSelection();
+            });
+        });
+        document.getElementById("font-family")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("fontName", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("font-size")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("fontSize", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("text-color")?.addEventListener("input", (event) => {
+            restoreSelection();
+            document.execCommand("foreColor", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("highlight-color")?.addEventListener("input", (event) => {
+            restoreSelection();
+            document.execCommand("hiliteColor", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("paragraph-format")?.addEventListener("change", (event) => {
+            restoreSelection();
+            document.execCommand("formatBlock", false, event.target.value);
+            rememberSelection();
+        });
+        document.getElementById("insert-link-btn")?.addEventListener("click", () => {
+            restoreSelection();
+            const url = window.prompt("Введите адрес ссылки:", "https://");
+            if (url) document.execCommand("createLink", false, url);
+            rememberSelection();
+        });
     }
 
     function enableInlineTextEditing() {
@@ -183,8 +401,27 @@ document.addEventListener("DOMContentLoaded", () => {
     // ===== 5. Сохранение в текущий файл (Владелец + Редактор) =====
 
     async function saveCurrentDocument() {
-        if (!canEdit || !saveBtn) return;
+        if (!canEdit || !saveBtn || saveBtn.disabled) return;
+        if (collaborative) {
+            saveBtn.disabled = true;
+            try {
+                if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                await sharedSession.confirmSaved();
+                showToast("Изменения сохранены.");
+            } catch (error) {
+                showToast(error.message, "error");
+            } finally {
+                saveBtn.disabled = false;
+            }
+            return;
+        }
+        const changes = legacyChanges;
         const payload = collectEditedContent();
+        payload.formatted_paragraphs = collectFormattedParagraphs();
+        payload.formatted_tables = collectFormattedTables();
+        const paragraphMetadata = collectParagraphMetadata();
+        payload.paragraph_alignments = paragraphMetadata.alignments;
+        payload.paragraph_styles = paragraphMetadata.styles;
 
         saveBtn.disabled = true;
         try {
@@ -195,7 +432,10 @@ document.addEventListener("DOMContentLoaded", () => {
             });
 
             if (response.ok) {
+                legacyChanges -= changes;
                 showToast("Изменения успешно сохранены в файле", "success");
+            } else if (response.status === 409) {
+                openCollaborativeReader();
             } else {
                 const data = await response.json().catch(() => null);
                 showToast(data?.detail || "Не удалось сохранить изменения.", "error");
@@ -241,6 +481,29 @@ document.addEventListener("DOMContentLoaded", () => {
     saveAsCloseX?.addEventListener("click", closeSaveAsModal);
     saveAsCancelBtn?.addEventListener("click", closeSaveAsModal);
 
+    if (collaborative) {
+        downloadLink?.addEventListener("click", async (event) => {
+            event.preventDefault();
+            try {
+                if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                await sharedSession.confirmSaved();
+                const response = await fetch(downloadLink.href);
+                if (!response.ok) {
+                    const data = await response.json();
+                    throw new Error(data.detail);
+                }
+                const url = URL.createObjectURL(await response.blob());
+                const file = document.createElement("a");
+                file.href = url;
+                file.download = documentTitle;
+                file.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (error) {
+                showToast(error.message, "error");
+            }
+        });
+    }
+
     if (saveAsForm) {
         saveAsForm.addEventListener("submit", async (event) => {
             event.preventDefault();
@@ -251,19 +514,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const inheritRadio = saveAsForm.querySelector('input[name="inherit_access"]:checked');
             const inheritAccess = inheritRadio ? inheritRadio.value === "true" : true;
-            const content = collectEditedContent();
-
             saveAsSubmitBtn.disabled = true;
             try {
+                const payload = { new_title: newTitle, inherit_access: inheritAccess };
+                if (collaborative) {
+                    if (!sharedSession) throw new Error("Дождитесь подключения к документу.");
+                    await sharedSession.confirmSaved();
+                } else {
+                    const metadata = collectParagraphMetadata();
+                    Object.assign(payload, collectEditedContent(), {
+                        formatted_paragraphs: collectFormattedParagraphs(),
+                        formatted_tables: collectFormattedTables(),
+                        paragraph_alignments: metadata.alignments,
+                        paragraph_styles: metadata.styles,
+                    });
+                }
                 const response = await fetch(`/api/documents/${documentId}/save-as`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        new_title: newTitle,
-                        inherit_access: inheritAccess,
-                        paragraphs: content.paragraphs,
-                        tables: content.tables,
-                    }),
+                    body: JSON.stringify(payload),
                 });
 
                 const data = await response.json().catch(() => null);
@@ -277,8 +546,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     saveAsError.textContent = data?.detail || "Не удалось сохранить копию файла.";
                     saveAsError.classList.remove("hidden");
                 }
-            } catch {
-                saveAsError.textContent = "Ошибка соединения с сервером.";
+            } catch (error) {
+                saveAsError.textContent = error.message || "Ошибка соединения с сервером.";
                 saveAsError.classList.remove("hidden");
             } finally {
                 saveAsSubmitBtn.disabled = false;
@@ -341,28 +610,83 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // ===== 8. Рендеринг документа =====
 
-    async function renderDocument() {
-        if (typeof window.docx === "undefined") {
-            loadingBox.classList.add("hidden");
-            errorBox.textContent =
-                "Не удалось загрузить библиотеку отображения DOCX. Проверьте подключение к интернету.";
-            errorBox.classList.remove("hidden");
-            return;
-        }
+    async function renderCollaborativeDocument() {
+        const connectionStatus = document.getElementById("collaboration-status");
+        const participants = document.getElementById("collaboration-participants");
+        const { userId, userName, userColor, userRole } = document.body.dataset;
+        try {
+            const { bindToolbar, connectEditor } = await import("./collaboration.bundle.js");
+            docxContainer.classList.add("collaborative-document");
+            sharedSession = connectEditor({
+                element: docxContainer,
+                path: "/ws/documents",
+                documentId,
+                user: { id: Number(userId), name: userName, color: userColor, role: userRole },
+                canEdit,
+            });
+            const { editor, provider } = sharedSession;
+            const toolbar = document.getElementById("word-toolbar");
+            if (toolbar) bindToolbar(editor, toolbar);
+            provider.on("sync", (synced) => {
+                if (synced) loadingBox.classList.add("hidden");
+                connectionStatus.textContent = synced ? "Совместная работа" : "Переподключение…";
+            });
+            provider.on("connection-close", (event) => {
+                if (event?.code === 4001) window.location.reload();
+                else if (!hasClosed) {
+                    connectionStatus.textContent = "Соединение прервано. Переподключаемся…";
+                }
+            });
 
+            let participantList = "";
+            function renderParticipants() {
+                const users = new Map();
+                for (const { user } of provider.awareness.getStates().values()) {
+                    if (user?.id) users.set(user.id, user);
+                }
+                const members = Array.from(users.values());
+                const nextList = JSON.stringify(members);
+                if (nextList === participantList) return;
+                participantList = nextList;
+                participants.replaceChildren(...members.map((user) => {
+                    const item = document.createElement("li");
+                    const label = { owner: "Владелец", editor: "Редактор", viewer: "Зритель" };
+                    item.textContent = `${user.name}${user.id === Number(userId) ? " (вы)" : ""}`;
+                    item.title = label[user.role];
+                    item.setAttribute("aria-label", `${item.textContent}, ${item.title}`);
+                    item.style.borderColor = user.color;
+                    return item;
+                }));
+            }
+            renderParticipants();
+            provider.awareness.on("change", renderParticipants);
+        } catch {
+            loadingBox.classList.add("hidden");
+            errorBox.textContent = "Не удалось открыть совместный редактор.";
+            errorBox.classList.remove("hidden");
+        }
+    }
+
+    async function renderDocument() {
         try {
             const response = await fetch(`/api/documents/${documentId}/content`);
             if (response.status === 401) {
                 window.location.href = "/login";
                 return;
             }
+            if (response.status === 409) {
+                openCollaborativeReader();
+                return;
+            }
             if (!response.ok) {
                 throw new Error("Не удалось загрузить файл документа с сервера.");
             }
 
-            const blob = await response.blob();
-
-            await window.docx.renderAsync(blob, docxContainer, null, {
+            const [{ renderAsync }, blob] = await Promise.all([
+                import("./docx-preview.bundle.js"),
+                response.blob(),
+            ]);
+            await renderAsync(blob, docxContainer, null, {
                 className: "docx",
                 inWrapper: true,
                 ignoreWidth: false,
@@ -381,6 +705,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             loadingBox.classList.add("hidden");
             enableInlineTextEditing();
+            setupFormattingToolbar();
             setupPageCounter();
         } catch (err) {
             loadingBox.classList.add("hidden");
@@ -390,5 +715,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    renderDocument();
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) sendHeartbeat();
+    });
+    if (collaborative) renderCollaborativeDocument();
+    else renderDocument();
 });

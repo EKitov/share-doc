@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document as DocxDocument
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
+from docx.shared import Pt, RGBColor
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
@@ -214,11 +216,72 @@ def _insert_paragraph_after(anchor: Paragraph, text: str) -> None:
     anchor._p.addnext(new_p._p)
 
 
+def _formatted_value(spec: Any, key: str, default: Any = None) -> Any:
+    """Read a formatting property from a Pydantic model or plain dictionary."""
+    if isinstance(spec, dict):
+        return spec.get(key, default)
+    return getattr(spec, key, default)
+
+
+def _append_formatted_runs(paragraph: Paragraph, run_specs: list[Any]) -> None:
+    """Append styled text runs, including safe external hyperlinks, to a paragraph."""
+    for spec in run_specs:
+        text_value = str(_formatted_value(spec, "text", ""))
+        if not text_value:
+            continue
+
+        run = paragraph.add_run(text_value)
+        run.bold = bool(_formatted_value(spec, "bold", False))
+        run.italic = bool(_formatted_value(spec, "italic", False))
+        run.underline = bool(_formatted_value(spec, "underline", False))
+        run.font.strike = bool(_formatted_value(spec, "strike", False))
+
+        font_name = _formatted_value(spec, "font")
+        if font_name:
+            run.font.name = str(font_name)[:80]
+
+        font_size = _formatted_value(spec, "size")
+        if font_size is not None:
+            run.font.size = Pt(max(6, min(float(font_size), 96)))
+
+        color = _formatted_value(spec, "color")
+        if color and len(str(color)) == 7 and str(color).startswith("#"):
+            run.font.color.rgb = RGBColor.from_string(str(color)[1:].upper())
+
+        highlight = _formatted_value(spec, "highlight")
+        if highlight and len(str(highlight)) == 7 and str(highlight).startswith("#"):
+            from docx.oxml import OxmlElement
+            from docx.oxml.ns import qn
+
+            shading = OxmlElement("w:shd")
+            shading.set(qn("w:fill"), str(highlight)[1:].upper())
+            run._element.get_or_add_rPr().append(shading)
+
+        href = _formatted_value(spec, "href")
+        if href and str(href).startswith(("https://", "http://", "mailto:")):
+            from docx.opc.constants import RELATIONSHIP_TYPE as RT
+            from docx.oxml import OxmlElement
+            from docx.oxml.ns import qn
+
+            relationship_id = paragraph.part.relate_to(
+                str(href), RT.HYPERLINK, is_external=True
+            )
+            hyperlink = OxmlElement("w:hyperlink")
+            hyperlink.set(qn("r:id"), relationship_id)
+            run._r.getparent().remove(run._r)
+            hyperlink.append(run._r)
+            paragraph._p.append(hyperlink)
+
+
 def apply_text_changes_to_docx(
     source_path: Path,
     target_path: Path,
     paragraphs: list[str],
     tables: list[list[list[str]]],
+    formatted_paragraphs: list[list[Any]] | None = None,
+    formatted_tables: list[list[list[list[Any]]]] | None = None,
+    paragraph_alignments: list[str] | None = None,
+    paragraph_styles: list[str] | None = None,
 ) -> None:
     """Apply edited paragraph and table text to a DOCX file while preserving Word styles.
 
@@ -319,6 +382,60 @@ def apply_text_changes_to_docx(
                         _update_paragraph_preserving_style(del_p, "")
                     else:
                         body.remove(del_p._p)
+
+    # Apply inline formatting after text reconciliation.
+    if formatted_paragraphs:
+        for paragraph, run_specs in zip(doc.paragraphs, formatted_paragraphs, strict=False):
+            if run_specs:
+                paragraph.clear()
+                _append_formatted_runs(paragraph, run_specs)
+
+    alignment_values = {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+        "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+    }
+    for paragraph, alignment in zip(doc.paragraphs, paragraph_alignments or [], strict=False):
+        if alignment in alignment_values:
+            paragraph.alignment = alignment_values[alignment]
+
+    style_values = {
+        "p": "Normal",
+        "h1": "Heading 1",
+        "h2": "Heading 2",
+        "h3": "Heading 3",
+        "li-ul": "List Bullet",
+        "li-ol": "List Number",
+    }
+    for paragraph, style_name in zip(doc.paragraphs, paragraph_styles or [], strict=False):
+        if style_name in style_values:
+            try:
+                paragraph.style = style_values[style_name]
+            except (KeyError, ValueError):
+                pass
+
+    if formatted_tables:
+        for table_obj, formatted_rows in zip(doc.tables, formatted_tables, strict=False):
+            for row_obj, formatted_cells in zip(table_obj.rows, formatted_rows, strict=False):
+                unique_cells = []
+                seen_tcs = set()
+                for cell in row_obj.cells:
+                    if cell._tc not in seen_tcs:
+                        seen_tcs.add(cell._tc)
+                        unique_cells.append(cell)
+                for cell_obj, run_specs in zip(unique_cells, formatted_cells, strict=False):
+                    if not run_specs:
+                        continue
+                    paragraph = (
+                        cell_obj.paragraphs[0]
+                        if cell_obj.paragraphs
+                        else cell_obj.add_paragraph()
+                    )
+                    paragraph.clear()
+                    _append_formatted_runs(paragraph, run_specs)
+                    for extra_paragraph in cell_obj.paragraphs[1:]:
+                        extra_paragraph.clear()
 
     try:
         target_path.parent.mkdir(parents=True, exist_ok=True)

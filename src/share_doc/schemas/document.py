@@ -134,6 +134,22 @@ class NotificationListResponse(BaseModel):
     unread_count: int
     items: list[NotificationItemSchema]
 
+
+class FormattedRunSchema(BaseModel):
+    """Inline text fragment and its Word-compatible formatting."""
+
+    text: str = ""
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    strike: bool = False
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    highlight: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    font: str | None = Field(default=None, max_length=80)
+    size: float | None = Field(default=None, ge=6, le=96)
+    href: str | None = Field(default=None, max_length=2048)
+
+
 class SaveDocumentRequest(BaseModel):
     """Payload for saving edited text content back into an existing DOCX document.
 
@@ -144,6 +160,10 @@ class SaveDocumentRequest(BaseModel):
 
     paragraphs: list[str] = Field(default_factory=list)
     tables: list[list[list[str]]] = Field(default_factory=list)
+    formatted_paragraphs: list[list[FormattedRunSchema]] = Field(default_factory=list)
+    formatted_tables: list[list[list[list[FormattedRunSchema]]]] = Field(default_factory=list)
+    paragraph_alignments: list[str] = Field(default_factory=list)
+    paragraph_styles: list[str] = Field(default_factory=list)
 
 
 class SaveAsDocumentRequest(SaveDocumentRequest):

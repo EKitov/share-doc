@@ -13,6 +13,12 @@
     data-user-role="{{ user_role }}"
     data-can-edit="{{ 'true' if can_edit else 'false' }}"
     data-is-owner="{{ 'true' if is_owner else 'false' }}"
+    {% if collaborative %}
+    data-collaborative="true"
+    data-user-id="{{ user.id }}"
+    data-user-name="{{ user.full_name or user.username }}"
+    data-user-color="{{ user.avatar_color }}"
+    {% endif %}
 >
     <header class="top-bar reader-bar">
         <div class="top-bar-left">
@@ -114,6 +120,84 @@
 
     <div id="reader-toast" class="toast hidden" role="status"></div>
 
+    {% if collaborative %}
+    <div class="collaboration-bar">
+        <span id="collaboration-status" role="status">Подключаемся…</span>
+        <ul id="collaboration-participants" aria-label="Участники документа"></ul>
+    </div>
+    {% else %}
+    <div id="collaboration-notice" class="collaboration-bar hidden">
+        <span role="status">Включена совместная работа. Скопируйте несохранённые правки перед переходом.</span>
+        <button type="button" id="open-collaboration-btn" class="btn-secondary-doc">
+            Открыть совместный редактор
+        </button>
+    </div>
+    {% endif %}
+
+    {% if can_edit %}
+    <div class="word-toolbar" id="word-toolbar" role="toolbar" aria-label="Форматирование текста">
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="bold" title="Жирный (Ctrl+B)"><b>B</b></button>
+            <button type="button" class="toolbar-btn" data-command="italic" title="Курсив (Ctrl+I)"><i>I</i></button>
+            <button type="button" class="toolbar-btn" data-command="underline" title="Подчёркнутый (Ctrl+U)"><u>U</u></button>
+            <button type="button" class="toolbar-btn" data-command="strikeThrough" title="Зачёркнутый"><s>S</s></button>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group toolbar-fonts">
+            <select id="font-family" title="Шрифт">
+                <option value="Arial">Arial</option><option value="Times New Roman">Times New Roman</option>
+                <option value="Calibri">Calibri</option><option value="Georgia">Georgia</option>
+                <option value="Verdana">Verdana</option><option value="Courier New">Courier New</option>
+            </select>
+            <select id="font-size" title="Размер шрифта">
+                {% if collaborative %}
+                {% for size in (10, 12, 14, 18, 24, 36) %}
+                <option value="{{ size }}" {{ 'selected' if size == 12 else '' }}>{{ size }}</option>
+                {% endfor %}
+                {% else %}
+                <option value="2">10</option><option value="3" selected>12</option><option value="4">14</option>
+                <option value="5">18</option><option value="6">24</option><option value="7">36</option>
+                {% endif %}
+            </select>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <label class="color-tool" title="Цвет текста">A <input type="color" id="text-color" value="#000000" aria-label="Цвет текста"></label>
+            {% if not collaborative %}
+            <label class="color-tool highlight-tool" title="Цвет выделения">▰ <input type="color" id="highlight-color" value="#fff2a8" aria-label="Цвет выделения"></label>
+            {% endif %}
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="justifyLeft" title="По левому краю">☰</button>
+            <button type="button" class="toolbar-btn" data-command="justifyCenter" title="По центру">≡</button>
+            <button type="button" class="toolbar-btn" data-command="justifyRight" title="По правому краю">☷</button>
+            <button type="button" class="toolbar-btn" data-command="justifyFull" title="По ширине">▤</button>
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <select id="paragraph-format" title="Стиль абзаца">
+                <option value="p">Обычный текст</option><option value="h1">Заголовок 1</option>
+                <option value="h2">Заголовок 2</option><option value="h3">Заголовок 3</option>
+            </select>
+            <button type="button" class="toolbar-btn" data-command="insertUnorderedList" title="Маркированный список">• ≡</button>
+            <button type="button" class="toolbar-btn" data-command="insertOrderedList" title="Нумерованный список">1. ≡</button>
+            {% if collaborative %}
+            <button type="button" class="toolbar-btn" data-command="insertTable">Вставить таблицу</button>
+            {% else %}
+            <button type="button" class="toolbar-btn" data-command="outdent" title="Уменьшить отступ">⇤</button>
+            <button type="button" class="toolbar-btn" data-command="indent" title="Увеличить отступ">⇥</button>
+            {% endif %}
+        </div>
+        <span class="toolbar-separator"></span>
+        <div class="toolbar-group">
+            <button type="button" class="toolbar-btn" data-command="undo" title="Отменить (Ctrl+Z)">↶</button>
+            <button type="button" class="toolbar-btn" data-command="redo" title="Повторить (Ctrl+Y)">↷</button>
+            <button type="button" class="toolbar-btn" id="insert-link-btn" title="Вставить ссылку">🔗</button>
+        </div>
+    </div>
+    {% endif %}
+
     <main class="reader-canvas" id="reader-canvas">
         <div id="reader-loading" class="reader-status-box">
             <div class="spinner"></div>
@@ -183,8 +267,6 @@
     </div>
     {% endif %}
 
-    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.3/dist/docx-preview.min.js"></script>
     <script src="/static/js/access_modal.js"></script>
     <script src="/static/js/reader.js"></script>
 </body>

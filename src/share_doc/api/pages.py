@@ -15,6 +15,7 @@ from share_doc.services.auth import build_user_response
 from share_doc.services.document import (
     get_accessible_document,
     mark_document_active,
+    prepare_shared_document,
     resolve_disk_path,
 )
 
@@ -76,26 +77,28 @@ async def reader_page(
 
     try:
         document, access = await get_accessible_document(session, current_user, document_id)
+        if not resolve_disk_path(document.file_path).is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Файл документа не найден на диске.",
+            )
+        collaborative = await prepare_shared_document(session, document)
         await mark_document_active(session, current_user, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-    if not resolve_disk_path(document.file_path).is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Файл документа не найден на диске.",
-        )
 
     role_name = access.role.name
     user_data = build_user_response(current_user)
     return templates.TemplateResponse(
         request=request,
         name="reader.html",
+        headers={"Cache-Control": "no-store"},
         context={
             "user": user_data,
             "document": document,
             "user_role": role_name,
             "is_owner": role_name == "owner",
             "can_edit": role_name in ("owner", "editor"),
+            "collaborative": collaborative,
         },
     )

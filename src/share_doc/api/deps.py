@@ -1,7 +1,8 @@
 """FastAPI dependencies for resolving authenticated users."""
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
 from share_doc.core.exceptions import InvalidTokenError
 from share_doc.core.security import ACCESS_TOKEN_COOKIE_NAME, decode_access_token
@@ -10,7 +11,7 @@ from share_doc.db.session import get_db_session
 from share_doc.services.auth import get_user_by_id
 
 
-def _extract_token(request: Request) -> str | None:
+def _extract_token(request: HTTPConnection) -> str | None:
     """Extract JWT token from HttpOnly cookie or Authorization Bearer header.
 
     Args:
@@ -31,7 +32,7 @@ def _extract_token(request: Request) -> str | None:
 
 
 async def get_optional_current_user(
-    request: Request,
+    request: HTTPConnection,
     session: AsyncSession = Depends(get_db_session),
 ) -> User | None:
     """Resolve the currently authenticated user, or return None if unauthenticated.
