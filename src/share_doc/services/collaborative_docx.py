@@ -51,9 +51,9 @@ def _import_paragraph(node: XmlElement, paragraph: Paragraph) -> None:
             marks: dict[str, dict[str, str]] = {
                 name: {} for name in INLINE_MARKS if getattr(run.font, name) is True
             }
-            if isinstance(part, Hyperlink):
-                if not part.url.startswith(("http://", "https://", "mailto:")):
-                    raise InvalidDocumentError(UNSUPPORTED)
+            if isinstance(part, Hyperlink) and part.url.startswith(
+                ("http://", "https://", "mailto:")
+            ):
                 marks["link"] = {"href": part.url}
             style = {}
             if run.font.name:
@@ -79,29 +79,27 @@ def _import_paragraph(node: XmlElement, paragraph: Paragraph) -> None:
 def _list_type(document: WordDocument, paragraph: Paragraph) -> str | None:
     numbers = paragraph._p.xpath("./w:pPr/w:numPr/w:numId/@w:val")
     if numbers and (num_id := int(numbers[0])):
-        levels = paragraph._p.xpath("./w:pPr/w:numPr/w:ilvl/@w:val")
-        if levels and levels[0] != "0":
-            raise InvalidDocumentError(UNSUPPORTED)
-        root = document.part.numbering_part.element
-        abstract_ids = root.xpath(f"./w:num[@w:numId='{num_id}']/w:abstractNumId/@w:val")
-        if abstract_ids:
-            abstract_id = int(abstract_ids[0])
-            formats = root.xpath(
-                f"./w:abstractNum[@w:abstractNumId='{abstract_id}']"
-                "/w:lvl[@w:ilvl='0']/w:numFmt/@w:val"
+        try:
+            root = document.part.numbering_part.element
+            abstract_ids = root.xpath(
+                f"./w:num[@w:numId='{num_id}']/w:abstractNumId/@w:val"
             )
-            if formats and formats[0] in ("bullet", "decimal"):
-                return "bulletList" if formats[0] == "bullet" else "orderedList"
-        raise InvalidDocumentError(UNSUPPORTED)
+            if abstract_ids:
+                abstract_id = int(abstract_ids[0])
+                formats = root.xpath(
+                    f"./w:abstractNum[@w:abstractNumId='{abstract_id}']"
+                    "/w:lvl[@w:ilvl='0']/w:numFmt/@w:val"
+                )
+                if formats and formats[0] == "decimal":
+                    return "orderedList"
+        except Exception:
+            pass
+        return "bulletList"
     style = paragraph.style.name if paragraph.style else ""
     return next((tag for tag, name in LIST_STYLES.items() if style == name), None)
 
 
 def _import_table(parent: XmlFragment, table: Table) -> None:
-    if table._tbl.xpath(
-        ".//w:tbl | .//w:vMerge | .//w:gridSpan | .//w:gridBefore | .//w:gridAfter"
-    ):
-        raise InvalidDocumentError(UNSUPPORTED)
     node = XmlElement("table")
     parent.children.append(node)
     for row in table.rows:
@@ -119,13 +117,6 @@ def _import_table(parent: XmlFragment, table: Table) -> None:
 def import_docx(source: Path) -> bytes:
     """Initialize shared state once, preserving the original DOCX on disk."""
     document = _read_word(source)
-    if document.element.body.xpath(
-        ".//w:drawing | .//w:pict | .//w:object | .//w:fldSimple | .//w:instrText | .//w:sdt"
-        " | .//w:ins | .//w:del | .//w:commentRangeStart | .//w:footnoteReference"
-        " | .//w:endnoteReference | .//m:oMath | .//w:pPr/w:sectPr | .//w:altChunk"
-        " | .//w:br[@w:type='page' or @w:type='column']"
-    ):
-        raise InvalidDocumentError(UNSUPPORTED)
 
     fragment = XmlFragment()
     shared = Doc({"default": fragment})
