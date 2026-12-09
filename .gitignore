@@ -15,7 +15,6 @@ __pycache__/
 build/
 dist/
 node_modules/
-src/share_doc/static/js/*.bundle.js
 
 # Кэши линтеров и тестов
 .mypy_cache/

@@ -749,7 +749,8 @@ async def prepare_shared_document(session: AsyncSession, document: Document) -> 
             document.collaboration_state = await asyncio.to_thread(
                 import_docx, resolve_disk_path(row.file_path)
             )
-        except InvalidDocumentError:
+        except InvalidDocumentError as exc:
+            logger.warning("Реалтайм отключён для файла id=%s: %s", document.id, exc)
             return False
     return True
 
