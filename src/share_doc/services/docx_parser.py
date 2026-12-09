@@ -383,12 +383,25 @@ def apply_text_changes_to_docx(
                     else:
                         body.remove(del_p._p)
 
-    # Apply inline formatting after text reconciliation.
+    # Apply inline formatting after text reconciliation while preserving Word page breaks.
     if formatted_paragraphs:
         for paragraph, run_specs in zip(doc.paragraphs, formatted_paragraphs, strict=False):
             if run_specs:
+                # Сохраняем все разрывы страниц и картинки внутри абзаца перед очисткой
+                preserved_breaks = paragraph._p.xpath(
+                    ".//*[local-name()='lastRenderedPageBreak' or "
+                    "(local-name()='br' and @*[local-name()='type']='page')]"
+                )
                 paragraph.clear()
                 _append_formatted_runs(paragraph, run_specs)
+                if preserved_breaks:
+                    target_run = (
+                        paragraph.runs[0]._r
+                        if paragraph.runs
+                        else paragraph.add_run()._r
+                    )
+                    for br_node in reversed(preserved_breaks):
+                        target_run.insert(0, br_node)
 
     alignment_values = {
         "left": WD_ALIGN_PARAGRAPH.LEFT,
@@ -400,8 +413,9 @@ def apply_text_changes_to_docx(
         if alignment in alignment_values:
             paragraph.alignment = alignment_values[alignment]
 
+    # Меняем стиль только если пользователь явно выбрал заголовок или список в панели,
+    # не сбрасывая оригинальные стили абзацев Word на "Normal" ("p").
     style_values = {
-        "p": "Normal",
         "h1": "Heading 1",
         "h2": "Heading 2",
         "h3": "Heading 3",
