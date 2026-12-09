@@ -1,14 +1,13 @@
 import io
+from base64 import b64decode
 from collections.abc import Callable
 from pathlib import Path
 
-import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.shared import Pt, RGBColor
 from httpx import AsyncClient
 
-from share_doc.core.exceptions import InvalidDocumentError
 from share_doc.core.security import create_access_token
 from share_doc.services.collaborative_docx import export_docx, import_docx
 
@@ -50,14 +49,31 @@ def test_word_snapshot_preserves_supported_content(tmp_path: Path) -> None:
     assert exported.paragraphs[-1].text == "После таблицы"
 
 
-def test_word_with_manual_page_break_stays_in_legacy_editor(tmp_path: Path) -> None:
-    """The owner keeps the original Word file when the import cannot represent its layout."""
+def test_word_snapshot_preserves_manual_page_break(tmp_path: Path) -> None:
+    """The Word template supplies the original page break on export."""
     source = tmp_path / "Разрыв страницы.docx"
     doc = Document()
-    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+    doc.add_paragraph("Начало").add_run().add_break(WD_BREAK.PAGE)
+    doc.add_paragraph("Вторая страница")
     doc.save(source)
-    with pytest.raises(InvalidDocumentError):
-        import_docx(source)
+    exported = Document(io.BytesIO(export_docx(source, import_docx(source))))
+    assert exported.element.body.xpath(".//w:br[@w:type='page']")
+    assert [paragraph.text for paragraph in exported.paragraphs] == ["Начало", "Вторая страница"]
+
+
+def test_word_snapshot_preserves_embedded_picture(tmp_path: Path) -> None:
+    """The exported file retains the Word template's embedded image and relationship."""
+    source = tmp_path / "Иллюстрация.docx"
+    png = b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="
+    )
+    doc = Document()
+    doc.add_paragraph("Иллюстрация").add_run().add_picture(io.BytesIO(png))
+    doc.save(source)
+
+    exported = Document(io.BytesIO(export_docx(source, import_docx(source))))
+    assert exported.paragraphs[0].text == "Иллюстрация"
+    assert len(exported.inline_shapes) == 1
 
 
 async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
@@ -101,6 +117,8 @@ async def test_collaboration_uses_shared_snapshot_for_download_and_copy(
         assert 'data-collaborative="true"' in page.text
         assert f'data-can-edit="{str(role == "editor").lower()}"' in page.text
         assert (await client.get(f"{path}/content", headers=headers)).status_code == 409
+        layout = await client.get(f"{path}/content?layout=true", headers=headers)
+        assert layout.status_code == (200 if role == "editor" else 403)
 
     heartbeat = await client.post(f"{path}/heartbeat", headers=owner_headers)
     assert heartbeat.status_code == 204

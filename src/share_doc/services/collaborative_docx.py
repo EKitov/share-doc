@@ -1,7 +1,8 @@
-"""Import the supported Word content into Tiptap's Yjs fragment and export a snapshot."""
+"""Import Word content into the shared Yjs fragment and export a snapshot."""
 
 import io
 import re
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile
@@ -10,6 +11,7 @@ from docx import Document as DocxDocument
 from docx.document import Document as WordDocument
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.exceptions import PackageNotFoundError
+from docx.shared import Pt
 from docx.table import Table
 from docx.text.hyperlink import Hyperlink
 from docx.text.paragraph import Paragraph
@@ -99,9 +101,10 @@ def _list_type(document: WordDocument, paragraph: Paragraph) -> str | None:
     return next((tag for tag, name in LIST_STYLES.items() if style == name), None)
 
 
-def _import_table(parent: XmlFragment, table: Table) -> None:
+def _import_table(parent: XmlFragment, table: Table, source_index: int) -> None:
     node = XmlElement("table")
     parent.children.append(node)
+    node.attributes["sourceIndex"] = source_index
     for row in table.rows:
         row_node = XmlElement("tableRow")
         node.children.append(row_node)
@@ -121,9 +124,9 @@ def import_docx(source: Path) -> bytes:
     fragment = XmlFragment()
     shared = Doc({"default": fragment})
     current_list: XmlElement | None = None
-    for block in document.iter_inner_content():
+    for source_index, block in enumerate(document.iter_inner_content()):
         if isinstance(block, Table):
-            _import_table(fragment, block)
+            _import_table(fragment, block, source_index)
             current_list = None
             continue
 
@@ -135,10 +138,12 @@ def import_docx(source: Path) -> bytes:
             if current_list is None or current_list.tag != list_type:
                 current_list = XmlElement(list_type)
                 fragment.children.append(current_list)
+                current_list.attributes["sourceIndex"] = source_index
             current_list.children.append(XmlElement("listItem", contents=[paragraph]))
         else:
             current_list = None
             fragment.children.append(paragraph)
+        paragraph.attributes["sourceIndex"] = source_index
         if heading:
             paragraph.attributes["level"] = int(heading[1])
         _import_paragraph(paragraph, block)
@@ -152,6 +157,9 @@ def _export_paragraph(target: Paragraph, source: XmlElement) -> None:
     alignment = source.attributes.get("textAlign")
     if isinstance(alignment, str) and alignment in ALIGNMENTS:
         target.alignment = ALIGNMENTS[alignment]
+    indent = source.attributes.get("indent")
+    if isinstance(indent, (int, float)) and 0 < indent <= 400:
+        target.paragraph_format.left_indent = Pt(indent * 0.75)
     for node in source.children:
         if isinstance(node, XmlElement) and node.tag == "hardBreak":
             target.add_run().add_break()
@@ -168,6 +176,9 @@ def _export_paragraph(target: Paragraph, source: XmlElement) -> None:
             color = style.get("color")
             if isinstance(color, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", color):
                 run["color"] = color
+            highlight = style.get("backgroundColor")
+            if isinstance(highlight, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", highlight):
+                run["highlight"] = highlight
             if isinstance(font := style.get("fontFamily"), str):
                 run["font"] = font
             size = re.fullmatch(r"(\d{1,3}(?:\.\d+)?)(pt|px)", str(style.get("fontSize")))
@@ -177,6 +188,23 @@ def _export_paragraph(target: Paragraph, source: XmlElement) -> None:
             if isinstance(link, dict):
                 run["href"] = link.get("href")
             _append_formatted_runs(target, [run])
+
+
+def _preserve_word_objects(target: Paragraph, source: Paragraph) -> None:
+    """Keep the template's embedded objects and pagination markers in exported text blocks."""
+    protected = source._p.xpath(
+        "./w:r[w:drawing or w:pict or w:object or w:br[@w:type='page' or @w:type='column']]"
+    )
+    for run in protected:
+        copy = deepcopy(run)
+        text_children = copy.xpath(
+            "./w:t | ./w:tab | ./w:br[not(@w:type='page' or @w:type='column')]"
+        )
+        for child in text_children:
+            copy.remove(child)
+        target._p.append(copy)
+    for section in source._p.xpath("./w:pPr/w:sectPr"):
+        target._p.get_or_add_pPr().append(deepcopy(section))
 
 
 def _elements(parent: XmlElement | XmlFragment) -> list[XmlElement]:
@@ -225,14 +253,20 @@ def export_docx(source: Path, state: bytes) -> bytes:
     fragment = shared.get("default", type=XmlFragment)
     shared.apply_update(state)
     target = _read_word(source)
+    source_blocks = list(target.iter_inner_content())
     target.element.body.clear_content()
     for node in _elements(fragment):
         if node.tag in {"paragraph", "heading"}:
             level = node.attributes.get("level")
             paragraph = target.add_paragraph()
-            if node.tag == "heading" and level in (1, 2, 3):
+            if level in (1, 2, 3):
                 paragraph.style = f"Heading {int(level)}"
             _export_paragraph(paragraph, node)
+            source_index = node.attributes.get("sourceIndex")
+            if isinstance(source_index, (int, float)) and 0 <= source_index < len(source_blocks):
+                original = source_blocks[int(source_index)]
+                if isinstance(original, Paragraph):
+                    _preserve_word_objects(paragraph, original)
         elif node.tag in LIST_STYLES:
             _export_list(target, node)
         elif node.tag == "table":

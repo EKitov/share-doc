@@ -150,22 +150,14 @@
                 <option value="Verdana">Verdana</option><option value="Courier New">Courier New</option>
             </select>
             <select id="font-size" title="Размер шрифта">
-                {% if collaborative %}
-                {% for size in (10, 12, 14, 18, 24, 36) %}
-                <option value="{{ size }}" {{ 'selected' if size == 12 else '' }}>{{ size }}</option>
-                {% endfor %}
-                {% else %}
                 <option value="2">10</option><option value="3" selected>12</option><option value="4">14</option>
                 <option value="5">18</option><option value="6">24</option><option value="7">36</option>
-                {% endif %}
             </select>
         </div>
         <span class="toolbar-separator"></span>
         <div class="toolbar-group">
             <label class="color-tool" title="Цвет текста">A <input type="color" id="text-color" value="#000000" aria-label="Цвет текста"></label>
-            {% if not collaborative %}
             <label class="color-tool highlight-tool" title="Цвет выделения">▰ <input type="color" id="highlight-color" value="#fff2a8" aria-label="Цвет выделения"></label>
-            {% endif %}
         </div>
         <span class="toolbar-separator"></span>
         <div class="toolbar-group">
@@ -184,10 +176,9 @@
             <button type="button" class="toolbar-btn" data-command="insertOrderedList" title="Нумерованный список">1. ≡</button>
             {% if collaborative %}
             <button type="button" class="toolbar-btn" data-command="insertTable">Вставить таблицу</button>
-            {% else %}
+            {% endif %}
             <button type="button" class="toolbar-btn" data-command="outdent" title="Уменьшить отступ">⇤</button>
             <button type="button" class="toolbar-btn" data-command="indent" title="Увеличить отступ">⇥</button>
-            {% endif %}
         </div>
         <span class="toolbar-separator"></span>
         <div class="toolbar-group">
@@ -267,9 +258,6 @@
     </div>
     {% endif %}
 
-<script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="https://unpkg.com/docx-preview@0.3.3/dist/docx-preview.min.js"></script>
-    <script src="/static/js/docx-preview.bundle.js"></script>
     <script src="/static/js/access_modal.js"></script>
     <script src="/static/js/reader.js"></script>
 </body>
