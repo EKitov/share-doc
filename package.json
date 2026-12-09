@@ -6,13 +6,6 @@
     "build": "esbuild frontend/collaboration.js docx-preview=node_modules/docx-preview/dist/docx-preview.mjs --bundle --format=esm --minify --entry-names=[name].bundle --outdir=src/share_doc/static/js"
   },
   "dependencies": {
-    "@tiptap/core": "^3.35.2",
-    "@tiptap/extension-collaboration": "^3.35.2",
-    "@tiptap/extension-collaboration-caret": "^3.35.2",
-    "@tiptap/extension-table": "^3.35.2",
-    "@tiptap/extension-text-align": "^3.35.2",
-    "@tiptap/extension-text-style": "^3.35.2",
-    "@tiptap/starter-kit": "^3.35.2",
     "docx-preview": "0.3.3",
     "y-websocket": "^3.1.0",
     "yjs": "^13.6.33"

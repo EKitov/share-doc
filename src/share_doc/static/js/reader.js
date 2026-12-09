@@ -343,8 +343,19 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         toolbar.querySelectorAll("[data-command]").forEach((button) => {
             button.addEventListener("click", () => {
+                const command = button.dataset.command;
+                if (collaborative && (command === "undo" || command === "redo")) {
+                    sharedSession?.editor[command]();
+                    return;
+                }
                 restoreSelection();
-                document.execCommand(button.dataset.command, false, null);
+                if (command === "insertTable") {
+                    document.execCommand("insertHTML", false,
+                        "<table><tr><td><p><br></p></td><td><p><br></p></td></tr>" +
+                        "<tr><td><p><br></p></td><td><p><br></p></td></tr></table><p><br></p>");
+                } else {
+                    document.execCommand(command, false, null);
+                }
                 rememberSelection();
             });
         });
@@ -381,13 +392,13 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    function enableInlineTextEditing() {
+    function enableInlineTextEditing(enabled = true) {
         if (!canEdit) return;
         const articles = docxContainer.querySelectorAll("section.docx > article");
         articles.forEach((article) => {
-            article.setAttribute("contenteditable", "true");
+            article.setAttribute("contenteditable", String(enabled));
             article.setAttribute("spellcheck", "false");
-            article.classList.add("editable-article");
+            article.classList.toggle("editable-article", enabled);
 
             // Вставляем только чистый текст при вставке из буфера (без чужеродного HTML)
             article.addEventListener("paste", (event) => {
@@ -615,7 +626,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const participants = document.getElementById("collaboration-participants");
         const { userId, userName, userColor, userRole } = document.body.dataset;
         try {
-            const { bindToolbar, connectEditor } = await import("./collaboration.bundle.js");
+            if (canEdit && !await renderDocument(true)) return;
+            const { connectEditor } = await import("./collaboration.bundle.js");
             docxContainer.classList.add("collaborative-document");
             sharedSession = connectEditor({
                 element: docxContainer,
@@ -625,8 +637,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 canEdit,
             });
             const { editor, provider } = sharedSession;
-            const toolbar = document.getElementById("word-toolbar");
-            if (toolbar) bindToolbar(editor, toolbar);
+            enableInlineTextEditing(false);
+            setupFormattingToolbar();
+            setupPageCounter();
+            docxContainer.addEventListener("keydown", (event) => {
+                if (!(event.ctrlKey || event.metaKey)) return;
+                const key = event.key.toLowerCase();
+                if (key !== "z" && key !== "y") return;
+                event.preventDefault();
+                if (key === "y" || event.shiftKey) editor.redo();
+                else editor.undo();
+            });
             provider.on("sync", (synced) => {
                 if (synced) loadingBox.classList.add("hidden");
                 connectionStatus.textContent = synced ? "Совместная работа" : "Переподключение…";
@@ -667,9 +688,9 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    async function renderDocument() {
+    async function renderDocument(layout = false) {
         try {
-            const response = await fetch(`/api/documents/${documentId}/content`);
+            const response = await fetch(`/api/documents/${documentId}/content${layout ? "?layout=true" : ""}`);
             if (response.status === 401) {
                 window.location.href = "/login";
                 return;
@@ -703,10 +724,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 renderEndnotes: true,
             });
 
-            loadingBox.classList.add("hidden");
-            enableInlineTextEditing();
-            setupFormattingToolbar();
-            setupPageCounter();
+            if (!layout) {
+                loadingBox.classList.add("hidden");
+                enableInlineTextEditing();
+                setupFormattingToolbar();
+                setupPageCounter();
+            }
+            return true;
         } catch (err) {
             loadingBox.classList.add("hidden");
             errorBox.textContent =

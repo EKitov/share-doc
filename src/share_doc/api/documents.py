@@ -17,7 +17,7 @@ from share_doc.core.exceptions import (
     InvalidDocumentError,
     UserNotFoundError,
 )
-from share_doc.db.models import User
+from share_doc.db.models import RoleName, User
 from share_doc.db.session import get_db_session
 from share_doc.schemas.document import (
     DocumentAccessListResponse,
@@ -128,20 +128,24 @@ async def get_document_thumbnail(
 @router.get("/{document_id}/content")
 async def get_document_content(
     document_id: int,
+    layout: bool = False,
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db_session),
 ) -> FileResponse:
-    """Stream the raw .docx file for authorized users (reader view or download)."""
+    """Serve the Word file as the layout template for the browser reader."""
     try:
-        document, _ = await get_accessible_document(session, current_user, document_id)
+        document, access = await get_accessible_document(session, current_user, document_id)
     except DocumentNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     if await collaboration_enabled(session, document_id):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Документ открыт в совместном режиме. Обновите страницу.",
-        )
+        if not layout:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Документ открыт в совместном режиме. Обновите страницу.",
+            )
+        if access.role.name == RoleName.VIEWER.value:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Доступен просмотр.")
 
     disk_path = resolve_disk_path(document.file_path)
     if not disk_path.is_file():
@@ -154,6 +158,7 @@ async def get_document_content(
         path=disk_path,
         media_type=DOCX_MEDIA_TYPE,
         filename=document.title,
+        content_disposition_type="inline" if layout else "attachment",
     )
 
 
